@@ -39,23 +39,45 @@ class _AddTxScreenState extends State<AddTxScreen> {
   }
 
   Future<void> _save(AppState s) async {
-    if (value <= 0) return;
+    if (value <= 0 || saving) return;
     setState(() => saving = true);
-    var c = cat;
-    if (c == null) {
-      c = await s.ai.categorize(title.text, income: income);
-      autoPicked = true;
-    }
-    await s.addTx(Tx(
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    // Сначала сохраняем сразу (категория по правилам или «другое»),
+    // а ИИ уточняет категорию уже в фоне. Так запись не теряется,
+    // даже если ИИ долго отвечает или недоступен.
+    final needAi = cat == null && !income;
+    final tx = Tx(
       id: Repo.newId(),
       amount: value,
       income: income,
-      category: c,
+      category: cat ?? (income ? await s.ai.categorize(title.text, income: true) : 'other'),
       title: title.text.trim(),
       note: note.text.trim(),
       date: date,
       account: account,
-    ));
+    );
+    try {
+      await s.addTx(tx).timeout(const Duration(seconds: 15));
+    } catch (e) {
+      if (mounted) setState(() => saving = false);
+      messenger?.showSnackBar(SnackBar(content: Text('${s.t('save_failed')} ($e)')));
+      return;
+    }
+    if (needAi && title.text.trim().isNotEmpty) {
+      s.ai.categorize(tx.title).then((c) {
+        if (c == 'other') return;
+        s.addTx(Tx(
+          id: tx.id,
+          amount: tx.amount,
+          income: tx.income,
+          category: c,
+          title: tx.title,
+          note: tx.note,
+          date: tx.date,
+          account: tx.account,
+        )).catchError((_) {});
+      });
+    }
     if (mounted) Navigator.pop(context);
   }
 

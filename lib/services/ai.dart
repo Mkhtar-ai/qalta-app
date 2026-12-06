@@ -142,7 +142,7 @@ ${stats.contextForAi()}''';
       final r = await _model(cfg: GenerationConfig(temperature: 0)).generateContent([
         Content.text('A payment in Kazakhstan was made at merchant "$title". '
             'Which spending category fits best? Answer with exactly one key from: $keys.'),
-      ]);
+      ]).timeout(const Duration(seconds: 8));
       final a = (r.text ?? '').trim().toLowerCase();
       return expenseCats.map((c) => c.key).firstWhere((k) => a.contains(k), orElse: () => 'other');
     } catch (_) {

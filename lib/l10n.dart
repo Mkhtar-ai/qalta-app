@@ -256,6 +256,11 @@ const Map<String, Map<String, String>> _s = {
   'bio_failed': {'kk': 'Face ID қосылмады', 'ru': 'Не удалось включить Face ID', 'en': 'Could not turn on Face ID'},
   'bio_on': {'kk': 'Face ID қосылды', 'ru': 'Face ID включён', 'en': 'Face ID is on'},
   'enable_bio_q': {'kk': 'Face ID қосасыз ба?', 'ru': 'Включить вход по Face ID?', 'en': 'Turn on Face ID?'},
+  'save_failed': {
+    'kk': 'Сақталмады. Интернетті тексеріп, қайталап көріңіз',
+    'ru': 'Не удалось сохранить. Проверьте интернет и попробуйте ещё раз',
+    'en': 'Could not save. Check your connection and try again',
+  },
   'bio_use_android': {'kk': 'Саусақ ізімен кіру', 'ru': 'Войти по отпечатку', 'en': 'Unlock with fingerprint'},
   'bio_unavailable_android': {
     'kk': 'Телефонда саусақ ізі орнатылмаған. Оны телефон баптауларында қосыңыз.',
