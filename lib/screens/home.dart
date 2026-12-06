@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/kaspi_setup.dart';
 import 'settings.dart';
 import 'transactions.dart';
 
@@ -78,6 +79,7 @@ class HomeScreen extends StatelessWidget {
               ]),
             ]),
           ),
+          const KaspiBanner(),
           const SizedBox(height: 12),
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(

@@ -9,6 +9,8 @@ import '../state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import 'lock.dart';
+import '../platform/kaspi.dart';
+import '../widgets/kaspi_setup.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -94,9 +96,8 @@ class SettingsScreen extends StatelessWidget {
             onChanged: (i) => s.saveProfile(p.copyWith(theme: ['system', 'light', 'dark'][i])),
           ),
           SectionTitle(t('auto_capture')),
-          const _ApplePayCard(),
-          const SizedBox(height: 8),
-          Text(t('kaspi_soon'), style: TextStyle(color: context.q.muted, fontSize: 12.5)),
+          // Android — уведомления Kaspi; iPhone и браузер — Apple Pay через «Команды».
+          if (KaspiBridge.supported) const KaspiCard() else const _ApplePayCard(),
           const SizedBox(height: 24),
           if (s.txs.isEmpty)
             OutlinedButton.icon(onPressed: s.fillSample, icon: const Icon(Icons.auto_fix_high), label: Text(t('fill_demo'))),

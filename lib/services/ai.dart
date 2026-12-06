@@ -7,6 +7,7 @@ import '../models.dart';
 import '../theme.dart';
 import 'categorizer.dart';
 import 'insights.dart';
+import 'kaspi_parser.dart';
 
 /// Модель Gemini, бесплатная на плане Spark (Firebase AI Logic, Gemini Developer API).
 /// Если Google переименует модели, поменяйте только эту строку.
@@ -173,6 +174,34 @@ ${stats.contextForAi()}''';
           : parseAmount('${j['price']}') ?? 0;
       if (price <= 0) return null;
       return ((j['title'] as String?) ?? '', price);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ---------- Уведомление банка незнакомого формата ----------
+
+  /// Правила не поняли текст, но в нём есть сумма в тенге — спрашиваем ИИ.
+  Future<BankPush?> parseBankPushAi(String title, String text) async {
+    if (!online) return null;
+    try {
+      final r = await _model(cfg: GenerationConfig(temperature: 0)).generateContent([
+        Content.text('This is a push notification from a Kazakhstan bank app (Kaspi).\n'
+            'Title: "$title"\nText: "$text"\n'
+            'Is it a completed card payment/purchase/outgoing transfer (expense), money received (income), '
+            'or something else (ad, code, balance, declined) (ignore)? '
+            'Reply ONLY with JSON like {"type":"expense","amount":1500,"merchant":"Magnum"}. '
+            'amount = the payment amount in tenge (not the balance). merchant = shop or person, short.'),
+      ]).timeout(const Duration(seconds: 8));
+      final m = RegExp(r'\{[^{}]*\}').firstMatch(r.text ?? '');
+      if (m == null) return null;
+      final j = jsonDecode(m.group(0)!) as Map<String, dynamic>;
+      final type = '${j['type']}';
+      if (type != 'expense' && type != 'income') return null;
+      final amount = j['amount'] is num ? (j['amount'] as num).toDouble() : parseAmount('${j['amount']}');
+      if (amount == null || amount <= 0) return null;
+      final merchant = '${j['merchant'] ?? ''}'.trim();
+      return BankPush(amount, merchant.isEmpty ? 'Kaspi' : merchant, income: type == 'income');
     } catch (_) {
       return null;
     }
