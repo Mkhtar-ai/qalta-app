@@ -17,15 +17,21 @@ import 'services/insights.dart';
 import 'services/local_auth.dart';
 import 'services/security.dart';
 import 'platform/biometric.dart';
+import 'platform/kaspi.dart';
+import 'services/kaspi_parser.dart';
 import 'theme.dart';
 
 enum AuthMode { loading, signedOut, local, cloud }
 
 /// Оплата, пришедшая из «Команд» iPhone (по ссылке или в фоне).
+/// Оплата, пришедшая автоматически: из «Команд» iPhone или из уведомления Kaspi.
 class Capture {
   final String amount;
   final String merchant;
-  Capture(this.amount, this.merchant);
+  final String source; // applepay | kaspi
+  final bool income;
+  final DateTime? date;
+  Capture(this.amount, this.merchant, {this.source = 'applepay', this.income = false, this.date});
 }
 
 class AppState extends ChangeNotifier {
@@ -47,6 +53,8 @@ class AppState extends ChangeNotifier {
   final captured = StreamController<String>.broadcast(); // сообщения для SnackBar
   final _subs = <StreamSubscription>[];
   final _inboxSeen = <String>{};
+  bool kaspiOn = false; // Android: доступ к уведомлениям включён
+  bool _kaspiBusy = false;
 
   // ---------- защита: PIN и Face ID ----------
   Security? security;
@@ -57,6 +65,8 @@ class AppState extends ChangeNotifier {
   late final AppLifecycleListener _life = AppLifecycleListener(
     onHide: () => _hiddenAt = DateTime.now(),
     onShow: () {
+      refreshKaspi();
+      drainKaspi();
       final h = _hiddenAt;
       _hiddenAt = null;
       // Если приложение было свёрнуто больше минуты — снова спрашиваем PIN.
@@ -71,6 +81,8 @@ class AppState extends ChangeNotifier {
   AppState(this.prefs, {required this.cloud}) {
     _readCaptureFromUrl();
     _life;
+    KaspiBridge.listen(drainKaspi);
+    refreshKaspi();
     Biometric.available().then((v) {
       bioAvailable = v;
       notifyListeners();
@@ -312,6 +324,7 @@ class AppState extends ChangeNotifier {
       pendingCapture = null;
       Future.delayed(const Duration(milliseconds: 600), () => addCaptured(pc));
     }
+    Future.delayed(const Duration(milliseconds: 900), drainKaspi);
   }
 
   // ---------- данные ----------
@@ -341,18 +354,56 @@ class AppState extends ChangeNotifier {
   Future<void> addCaptured(Capture c) async {
     final amount = parseAmount(c.amount);
     if (amount == null || amount <= 0 || repo == null) return;
-    final title = c.merchant.trim().isEmpty ? 'Apple Pay' : c.merchant.trim();
-    final cat = await ai.categorize(title);
+    final fallback = c.source == 'kaspi' ? 'Kaspi' : 'Apple Pay';
+    final title = c.merchant.trim().isEmpty ? fallback : c.merchant.trim();
+    final cat = await ai.categorize(title, income: c.income);
     await addTx(Tx(
       id: Repo.newId(),
       amount: amount,
-      income: false,
+      income: c.income,
       category: cat,
       title: title,
-      date: DateTime.now(),
-      source: 'applepay',
+      date: c.date ?? DateTime.now(),
+      source: c.source,
     ));
-    captured.add('${t('captured')}: $title ${money(-amount)} · ${t('cat_$cat')}');
+    captured.add('${t('captured')}: $title ${money(c.income ? amount : -amount, sign: c.income)} · ${t('cat_$cat')}');
+  }
+
+  // ---------- автозапись оплат Kaspi (Android, уведомления) ----------
+
+  Future<void> refreshKaspi() async {
+    if (!KaspiBridge.supported) return;
+    final v = await KaspiBridge.isEnabled();
+    if (v != kaspiOn) {
+      kaspiOn = v;
+      notifyListeners();
+    }
+  }
+
+  /// Забираем накопленные уведомления Kaspi и записываем траты.
+  Future<void> drainKaspi() async {
+    if (!KaspiBridge.supported || repo == null || _kaspiBusy) return;
+    _kaspiBusy = true;
+    try {
+      final items = await KaspiBridge.takeQueue();
+      for (final it in items) {
+        final title = '${it['title'] ?? ''}';
+        final text = '${it['text'] ?? ''}';
+        var p = parseBankPush(title, text);
+        if (p == null && hasTengeAmount('$title $text')) p = await ai.parseBankPushAi(title, text);
+        if (p == null) continue;
+        final ms = it['time'];
+        await addCaptured(Capture(
+          p.amount.toString(),
+          p.merchant,
+          source: 'kaspi',
+          income: p.income,
+          date: ms is int && ms > 0 ? DateTime.fromMillisecondsSinceEpoch(ms) : null,
+        ));
+      }
+    } finally {
+      _kaspiBusy = false;
+    }
   }
 
   // ---------- ИИ-чат ----------
