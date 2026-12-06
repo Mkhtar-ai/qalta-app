@@ -45,8 +45,13 @@ jobs:
           QALTA_KEY_PASSWORD: ${{ secrets.QALTA_KEY_PASSWORD }}
         run: |
           if [ -n "$QALTA_KEYSTORE" ]; then
-            keytool -list -keystore "$QALTA_KEYSTORE" -storepass "$QALTA_KEY_PASSWORD" -alias qalta -v | grep SHA1 \
-              || { echo "::error::Пароль QALTA_KEY_PASSWORD не подходит к ключу"; exit 1; }
+            ls -l "$QALTA_KEYSTORE"
+            echo "Длина пароля: ${#QALTA_KEY_PASSWORD}"
+            if ! OUT=$(keytool -list -v -keystore "$QALTA_KEYSTORE" -storepass "$QALTA_KEY_PASSWORD" 2>&1); then
+              echo "$OUT" | head -5
+              echo "::error::Не удалось открыть ключ (см. сообщение keytool выше)"; exit 1
+            fi
+            echo "$OUT" | grep -E "Alias name|SHA1"
           fi
           flutter build apk --release $GOOGLE_FLAG
 
