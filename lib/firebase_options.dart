@@ -4,6 +4,7 @@
 // (например, для показа внутри Claude, где запросы к серверу заблокированы).
 
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 
 class DefaultFirebaseOptions {
   static const FirebaseOptions web = FirebaseOptions(
@@ -16,9 +17,26 @@ class DefaultFirebaseOptions {
     measurementId: 'G-RYNSMCVDRR',
   );
 
+  // Android-приложение kz.qalta.qalta (из google-services.json).
+  static const FirebaseOptions android = FirebaseOptions(
+    apiKey: 'AIzaSyCAFHI74plYypGncI8Dn6FbcpauxFmRRLM',
+    appId: '1:586405501500:android:e774ed19d23ef0f4d68139',
+    messagingSenderId: '586405501500',
+    projectId: 'qalta-6b9ce',
+    storageBucket: 'qalta-6b9ce.firebasestorage.app',
+  );
+
+  // iPhone-приложение в Firebase ещё не добавлено: на iOS пока демо-режим.
+  static FirebaseOptions? get _platform => kIsWeb
+      ? web
+      : switch (defaultTargetPlatform) {
+          TargetPlatform.android => android,
+          _ => null,
+        };
+
   static const bool forceDemo = bool.fromEnvironment('QALTA_DEMO');
 
-  static bool get isConfigured => !forceDemo && web.apiKey.isNotEmpty && web.projectId.isNotEmpty;
+  static bool get isConfigured => !forceDemo && _platform != null;
 
-  static FirebaseOptions get currentPlatform => web;
+  static FirebaseOptions get currentPlatform => _platform!;
 }

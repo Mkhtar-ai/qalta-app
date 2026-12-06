@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "586405501500",
+    "project_id": "qalta-6b9ce",
+    "storage_bucket": "qalta-6b9ce.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:586405501500:android:e774ed19d23ef0f4d68139",
+        "android_client_info": {
+          "package_name": "kz.qalta.qalta"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "586405501500-i1q33in44e5qftutf4bq5ce5d3np78g0.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCAFHI74plYypGncI8Dn6FbcpauxFmRRLM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "586405501500-i1q33in44e5qftutf4bq5ce5d3np78g0.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
