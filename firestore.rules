@@ -1,0 +1,22 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    // Каждый пользователь видит и меняет только свои данные.
+    match /users/{uid} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+
+      match /{col}/{doc} {
+        allow read, write: if request.auth != null && request.auth.uid == uid;
+      }
+
+      // «Команды» iPhone присылают оплату без входа в аккаунт,
+      // но только с секретным ключом пользователя.
+      match /inbox/{doc} {
+        allow create: if request.resource.data.keys().hasOnly(['token', 'amount', 'merchant', 'card', 'name'])
+          && request.resource.data.token is string
+          && request.resource.data.token
+             == get(/databases/$(db)/documents/users/$(uid)/private/capture).data.token;
+      }
+    }
+  }
+}
