@@ -30,7 +30,9 @@ jobs:
           KEYSTORE_B64: ${{ secrets.QALTA_KEYSTORE_B64 }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/qalta.jks"
+            # Убираем пробелы и переносы строк, которые могли попасть при копировании.
+            printf '%s' "$KEYSTORE_B64" | tr -d ' \r\n\t"' | base64 -d > "$RUNNER_TEMP/qalta.jks" \
+              || { echo "::error::QALTA_KEYSTORE_B64 is not valid base64 (length ${#KEYSTORE_B64})"; exit 1; }
             echo "QALTA_KEYSTORE=$RUNNER_TEMP/qalta.jks" >> "$GITHUB_ENV"
             echo "GOOGLE_FLAG=--dart-define=QALTA_GOOGLE_MOBILE=true" >> "$GITHUB_ENV"
           fi
@@ -41,7 +43,12 @@ jobs:
       - name: Собрать APK
         env:
           QALTA_KEY_PASSWORD: ${{ secrets.QALTA_KEY_PASSWORD }}
-        run: flutter build apk --release $GOOGLE_FLAG
+        run: |
+          if [ -n "$QALTA_KEYSTORE" ]; then
+            keytool -list -keystore "$QALTA_KEYSTORE" -storepass "$QALTA_KEY_PASSWORD" -alias qalta -v | grep SHA1 \
+              || { echo "::error::Пароль QALTA_KEY_PASSWORD не подходит к ключу"; exit 1; }
+          fi
+          flutter build apk --release $GOOGLE_FLAG
 
       - name: Переименовать
         run: cp build/app/outputs/flutter-apk/app-release.apk Qalta.apk
