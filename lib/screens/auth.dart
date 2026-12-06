@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -32,14 +33,38 @@ class _AuthScreenState extends State<AuthScreen> {
     if (code != null) {
       final m = {
         'invalid-email': {'ru': 'Неверный адрес почты', 'kk': 'Пошта мекенжайы қате', 'en': 'Invalid email'},
-        'invalid-credential': {'ru': 'Неверная почта или пароль', 'kk': 'Пошта немесе құпия сөз қате', 'en': 'Wrong email or password'},
+        'invalid-credential': {
+          'ru': 'Неверная почта или пароль',
+          'kk': 'Пошта немесе құпия сөз қате',
+          'en': 'Wrong email or password',
+        },
         'wrong-password': {'ru': 'Неверный пароль', 'kk': 'Құпия сөз қате', 'en': 'Wrong password'},
         'user-not-found': {'ru': 'Такой пользователь не найден', 'kk': 'Пайдаланушы табылмады', 'en': 'User not found'},
-        'email-already-in-use': {'ru': 'Эта почта уже зарегистрирована', 'kk': 'Бұл пошта тіркелген', 'en': 'Email already registered'},
-        'weak-password': {'ru': 'Пароль слишком простой (минимум 6 символов)', 'kk': 'Құпия сөз тым қарапайым (кемінде 6 таңба)', 'en': 'Password too weak (min 6 chars)'},
-        'too-many-requests': {'ru': 'Слишком много попыток, попробуйте позже', 'kk': 'Әрекет тым көп, кейінірек көріңіз', 'en': 'Too many attempts, try later'},
-        'operation-not-allowed': {'ru': 'Вход по почте ещё не включён в Firebase', 'kk': 'Firebase-те поштамен кіру әлі қосылмаған', 'en': 'Email sign-in is not enabled in Firebase yet'},
-        'configuration-not-found': {'ru': 'Вход по почте ещё не включён в Firebase', 'kk': 'Firebase-те поштамен кіру әлі қосылмаған', 'en': 'Email sign-in is not enabled in Firebase yet'},
+        'email-already-in-use': {
+          'ru': 'Эта почта уже зарегистрирована',
+          'kk': 'Бұл пошта тіркелген',
+          'en': 'Email already registered',
+        },
+        'weak-password': {
+          'ru': 'Пароль слишком простой (минимум 6 символов)',
+          'kk': 'Құпия сөз тым қарапайым (кемінде 6 таңба)',
+          'en': 'Password too weak (min 6 chars)',
+        },
+        'too-many-requests': {
+          'ru': 'Слишком много попыток, попробуйте позже',
+          'kk': 'Әрекет тым көп, кейінірек көріңіз',
+          'en': 'Too many attempts, try later',
+        },
+        'operation-not-allowed': {
+          'ru': 'Вход по почте ещё не включён в Firebase',
+          'kk': 'Firebase-те поштамен кіру әлі қосылмаған',
+          'en': 'Email sign-in is not enabled in Firebase yet',
+        },
+        'configuration-not-found': {
+          'ru': 'Вход по почте ещё не включён в Firebase',
+          'kk': 'Firebase-те поштамен кіру әлі қосылмаған',
+          'en': 'Email sign-in is not enabled in Firebase yet',
+        },
         'network-request-failed': {'ru': 'Нет интернета', 'kk': 'Интернет жоқ', 'en': 'No internet connection'},
       }[code];
       return m?[lang] ?? (e is FirebaseAuthException ? e.message : null) ?? code;
@@ -66,6 +91,9 @@ class _AuthScreenState extends State<AuthScreen> {
     final s = context.watch<AppState>();
     final t = s.t;
     final cloud = s.cloud;
+    // На Android вход через Google работает только в сборке с постоянным
+    // ключом подписи (GitHub передаёт QALTA_GOOGLE_MOBILE=true, когда ключ есть).
+    final showGoogle = kIsWeb || const bool.fromEnvironment('QALTA_GOOGLE_MOBILE');
     return Scaffold(
       body: SafeArea(
         child: ListView(
@@ -90,10 +118,17 @@ class _AuthScreenState extends State<AuthScreen> {
             const Center(child: AppLogo(size: 84)),
             const SizedBox(height: 14),
             Center(
-              child: Text('Qalta', style: Theme.of(context).textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.w800)),
+              child: Text(
+                'Qalta',
+                style: Theme.of(context).textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.w800),
+              ),
             ),
             const SizedBox(height: 6),
-            Text(t('tagline'), textAlign: TextAlign.center, style: TextStyle(color: context.q.muted)),
+            Text(
+              t('tagline'),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: context.q.muted),
+            ),
             const SizedBox(height: 22),
             ...[
               Segmented(labels: [t('login'), t('register')], value: tab, onChanged: (v) => setState(() => tab = v)),
@@ -146,30 +181,44 @@ class _AuthScreenState extends State<AuthScreen> {
               FilledButton(
                 onPressed: busy ? null : () => _submit(s),
                 child: busy
-                    ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white),
+                      )
                     : Text(tab == 0 ? t('do_login') : t('do_register')),
               ),
-              const SizedBox(height: 14),
-              Row(children: [
-                const Expanded(child: Divider()),
-                Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text(t('or'), style: TextStyle(color: context.q.muted))),
-                const Expanded(child: Divider()),
-              ]),
-              const SizedBox(height: 14),
-              if (cloud)
-                OutlinedButton.icon(
-                  onPressed: busy ? null : () => _run(s.google),
-                  icon: const Text('G', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: Color(0xFF4285F4))),
-                  label: Text(t('google')),
-                )
-              else
-                OutlinedButton(
-                  onPressed: busy ? null : () => s.demo(name.text.trim()),
-                  child: Text(t('demo_quick')),
+              if (!cloud || showGoogle) ...[
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    const Expanded(child: Divider()),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Text(t('or'), style: TextStyle(color: context.q.muted)),
+                    ),
+                    const Expanded(child: Divider()),
+                  ],
                 ),
+                const SizedBox(height: 14),
+                if (cloud)
+                  OutlinedButton.icon(
+                    onPressed: busy ? null : () => _run(s.google),
+                    icon: const Text(
+                      'G',
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: Color(0xFF4285F4)),
+                    ),
+                    label: Text(t('google')),
+                  )
+                else
+                  OutlinedButton(onPressed: busy ? null : () => s.demo(name.text.trim()), child: Text(t('demo_quick'))),
+              ],
               const SizedBox(height: 28),
-              Text(cloud ? t('cloud_note') : t('demo_accounts_note'),
-                  textAlign: TextAlign.center, style: TextStyle(color: context.q.muted, fontSize: 12)),
+              Text(
+                cloud ? t('cloud_note') : t('demo_accounts_note'),
+                textAlign: TextAlign.center,
+                style: TextStyle(color: context.q.muted, fontSize: 12),
+              ),
             ],
           ],
         ),

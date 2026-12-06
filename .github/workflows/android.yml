@@ -32,6 +32,7 @@ jobs:
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/qalta.jks"
             echo "QALTA_KEYSTORE=$RUNNER_TEMP/qalta.jks" >> "$GITHUB_ENV"
+            echo "GOOGLE_FLAG=--dart-define=QALTA_GOOGLE_MOBILE=true" >> "$GITHUB_ENV"
           fi
 
       - run: flutter pub get
@@ -40,7 +41,7 @@ jobs:
       - name: Собрать APK
         env:
           QALTA_KEY_PASSWORD: ${{ secrets.QALTA_KEY_PASSWORD }}
-        run: flutter build apk --release
+        run: flutter build apk --release $GOOGLE_FLAG
 
       - name: Переименовать
         run: cp build/app/outputs/flutter-apk/app-release.apk Qalta.apk
