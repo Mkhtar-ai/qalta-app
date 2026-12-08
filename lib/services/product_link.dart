@@ -60,7 +60,7 @@ final _bareRe = RegExp(r'''\b(?:[a-z0-9-]+\.)+(?:kz|ru|com|net|shop|store)/[^\s<
 /// Рекламные/служебные параметры, которые только мешают.
 const _junkParams = {
   'ref', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term',
-  'fbclid', 'gclid', 'yclid', 'shared', 'share', 'sharedfrom', 'from', 'srsltid', 'source',
+  'fbclid', 'gclid', 'gbraid', 'wbraid', 'yclid', 'shared', 'share', 'sharedfrom', 'from', 'srsltid', 'source',
 };
 
 /// Находит ссылку на товар в произвольном тексте. null — ссылки нет.

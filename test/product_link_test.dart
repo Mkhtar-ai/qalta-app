@@ -40,7 +40,7 @@ void main() {
 
     test('other stores', () {
       expect(parseProductLink('https://www.technodom.kz/p/naushniki-apple-airpods-4-276512')!.store, 'Technodom');
-      expect(parseProductLink('https://www.wildberries.kz/catalog/123456789/detail.aspx?utm_source=x')!.url,
+      expect(parseProductLink('https://www.wildberries.kz/catalog/123456789/detail.aspx?utm_source=x&gbraid=1&gclid=2')!.url,
           'https://www.wildberries.kz/catalog/123456789/detail.aspx');
       expect(parseProductLink('https://ozon.kz/product/naushniki-123/')!.store, 'Ozon');
     });
