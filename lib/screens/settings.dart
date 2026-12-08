@@ -213,36 +213,36 @@ class _ApplePayCardState extends State<_ApplePayCard> {
   List<String> _simpleSteps(String lang) => switch (lang) {
         'kk' => [
             'iPhone-да «Командалар» → «Автоматтандыру» → «+» ашыңыз.',
-            '«Транзакция» таңдап, Wallet-тағы картаңызды (мысалы, Kaspi Gold) белгілеңіз, «Бірден іске қосу» қойыңыз.',
+            '«Wallet» (ескі iOS-та — «Транзакция») таңдап, Wallet-тағы картаңызды (мысалы, Kaspi Gold) белгілеңіз, «Бірден іске қосу» қойыңыз.',
             '«URL ашу» әрекетін қосып, төмендегі сілтемені қойыңыз.',
           ],
         'en' => [
             'On iPhone open Shortcuts → Automation → “+”.',
-            'Choose “Transaction”, pick your Wallet card (e.g. Kaspi Gold) and set “Run Immediately”.',
+            'Choose “Wallet” (“Transaction” on older iOS), pick your Wallet card (e.g. Kaspi Gold) and set “Run Immediately”.',
             'Add the “Open URLs” action and paste the link below.',
           ],
         _ => [
             'На iPhone откройте «Команды» → «Автоматизация» → «+».',
-            'Выберите «Транзакция», отметьте карту из Wallet (например, Kaspi Gold) и включите «Запускать сразу».',
+            'Выберите «Wallet» (в старых iOS — «Транзакция»), отметьте карту из Wallet (например, Kaspi Gold) и включите «Запускать сразу».',
             'Добавьте действие «Открыть URL» и вставьте ссылку ниже.',
           ],
       };
 
   List<String> _bgSteps(String lang) => switch (lang) {
         'kk' => [
-            '«Командалар» → «Автоматтандыру» → «+» → «Транзакция», картаны таңдап, «Бірден іске қосу».',
+            '«Командалар» → «Автоматтандыру» → «+» → «Wallet» (ескі iOS-та — «Транзакция»), картаны таңдап, «Бірден іске қосу».',
             '«URL мазмұнын алу» әрекетін қосыңыз. URL — төменде, әдісі — POST.',
             '«Сұрау денесі» → JSON: «fields» сөздігін жасап, ішіне amount, merchant, token қосыңыз (әрқайсысында stringValue). Мысал төменде.',
             'Qalta ашық болмаса да, төлем келесі кірген кезде пайда болады.',
           ],
         'en' => [
-            'Shortcuts → Automation → “+” → “Transaction”, pick your card, “Run Immediately”.',
+            'Shortcuts → Automation → “+” → “Wallet” (“Transaction” on older iOS), pick your card, “Run Immediately”.',
             'Add “Get Contents of URL”. URL is below, Method: POST.',
             'Request Body → JSON: add a “fields” dictionary with amount, merchant and token inside (each with stringValue). Example below.',
             'Payments are saved even when Qalta is closed and appear the next time you open it.',
           ],
         _ => [
-            '«Команды» → «Автоматизация» → «+» → «Транзакция», выберите карту и «Запускать сразу».',
+            '«Команды» → «Автоматизация» → «+» → «Wallet» (в старых iOS — «Транзакция»), выберите карту и «Запускать сразу».',
             'Добавьте действие «Получить содержимое URL». URL — ниже, метод — POST.',
             'Тело запроса → JSON: создайте словарь «fields», внутри — amount, merchant и token (у каждого stringValue). Пример ниже.',
             'Оплата сохранится, даже если Qalta закрыта, и появится при следующем входе.',
