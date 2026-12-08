@@ -15,6 +15,9 @@ import '../platform/http_fetch.dart';
 /// Если Google переименует модели, поменяйте только эту строку.
 const kGeminiModel = 'gemini-3.8-flash';
 
+/// Запасные модели, если основная перегружена («model is overloaded» / 503 / 429).
+const kGeminiFallbackModels = ['gemini-3.5-flash-lite', 'gemini-3.6-flash'];
+
 /// ИИ-часть приложения. Если Firebase не подключён (демо-режим),
 /// отвечает простыми правилами по вашим же данным.
 class Ai {
@@ -27,9 +30,9 @@ class Ai {
         _ => 'Russian',
       };
 
-  GenerativeModel _model({String? system, List<Tool>? tools, GenerationConfig? cfg}) =>
+  GenerativeModel _model({String? system, List<Tool>? tools, GenerationConfig? cfg, String model = kGeminiModel}) =>
       FirebaseAI.googleAI().generativeModel(
-        model: kGeminiModel,
+        model: model,
         systemInstruction: system == null ? null : Content.system(system),
         tools: tools,
         generationConfig: cfg,
@@ -53,7 +56,6 @@ Do not give investment advice about specific stocks or crypto. Category keys: fo
 
 USER DATA:
 ${stats.contextForAi()}''';
-    final model = _model(system: system);
     final hist = <Content>[];
     for (final m in history.where((m) => m.text.isNotEmpty).toList().reversed.take(12).toList().reversed) {
       hist.add(m.fromUser ? Content.text(m.text) : Content.model([TextPart(m.text)]));
@@ -62,9 +64,20 @@ ${stats.contextForAi()}''';
     while (hist.isNotEmpty && hist.first.role == 'model') {
       hist.removeAt(0);
     }
-    final chat = model.startChat(history: hist);
-    final r = await chat.sendMessage(Content.text(question));
-    return (r.text ?? '').trim();
+    // Если модель перегружена — повтор и запасные модели.
+    final models = [kGeminiModel, kGeminiModel, ...kGeminiFallbackModels];
+    Object? lastError;
+    for (var i = 0; i < models.length; i++) {
+      try {
+        final chat = _model(system: system, model: models[i]).startChat(history: hist);
+        final r = await chat.sendMessage(Content.text(question)).timeout(const Duration(seconds: 40));
+        return (r.text ?? '').trim();
+      } catch (e) {
+        lastError = e;
+        if (i < models.length - 1) await Future<void>.delayed(Duration(milliseconds: 800 * (i + 1)));
+      }
+    }
+    throw lastError!;
   }
 
   String _offlineAnswer(String q, Stats s, String lang) {
@@ -222,15 +235,11 @@ ${stats.contextForAi()}''';
     var name = '';
     String? lastError;
     Future<({String title, double price})?> tryAsk(String prompt, List<Tool>? tools) async {
-      try {
-        final r = await _model(tools: tools).generateContent([Content.text(prompt)]).timeout(const Duration(seconds: 35));
-        final j = parseAiPriceJson(r.text ?? '');
-        if (j != null && name.isEmpty && j.title.isNotEmpty) name = j.title;
-        return j;
-      } catch (e) {
-        lastError = '$e';
-        return null;
-      }
+      final r = await _generateWithFallback(prompt, tools: tools, onError: (e) => lastError = e);
+      if (r == null) return null;
+      final j = parseAiPriceJson(r);
+      if (j != null && name.isEmpty && j.title.isNotEmpty) name = j.title;
+      return j;
     }
 
     final attempts = <(String, List<Tool>?)>[
@@ -252,6 +261,26 @@ ${stats.contextForAi()}''';
       if (j != null && j.price > 0) return (title: name.isEmpty ? h : name, price: j.price, approx: true, error: null);
     }
     return (title: name, price: 0.0, approx: false, error: lastError);
+  }
+
+  /// Запрос к Gemini с повтором: если модель перегружена или упала,
+  /// ждём немного и пробуем ещё раз, потом — запасные модели.
+  Future<String?> _generateWithFallback(String prompt,
+      {List<Tool>? tools, void Function(String error)? onError}) async {
+    final models = [kGeminiModel, kGeminiModel, ...kGeminiFallbackModels];
+    for (var i = 0; i < models.length; i++) {
+      try {
+        final r = await _model(tools: tools, model: models[i])
+            .generateContent([Content.text(prompt)]).timeout(const Duration(seconds: 35));
+        return r.text ?? '';
+      } catch (e) {
+        onError?.call('$e');
+        final busy = RegExp(r'overload|503|unavailable|429|exhausted|quota|try again', caseSensitive: false)
+            .hasMatch('$e');
+        if (busy && i < models.length - 1) await Future<void>.delayed(Duration(milliseconds: 800 * (i + 1)));
+      }
+    }
+    return null;
   }
 
   // ---------- Уведомление банка незнакомого формата ----------
