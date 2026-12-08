@@ -1,0 +1,61 @@
+name: Сборка iPhone (IPA)
+
+# Сборка на Mac от GitHub. Получается неподписанный Qalta.ipa:
+# его подписывает и ставит на iPhone программа Sideloadly (Windows)
+# с бесплатным Apple ID. Сборка на macOS расходует минуты GitHub
+# быстрее (×10 для приватного репозитория), поэтому запускается
+# только при изменениях в приложении или вручную (Actions → Run workflow).
+
+on:
+  push:
+    branches: [main, 'claude/project-thread-t1u6oa']
+    paths: ['lib/**', 'ios/**', 'assets/**', 'pubspec.*', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+
+      - run: xcodebuild -version
+      - run: flutter pub get
+
+      - name: Собрать приложение для iPhone (без подписи)
+        run: flutter build ios --release --no-codesign --build-number=${{ github.run_number }}
+
+      - name: Упаковать в Qalta.ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry Qalta.ipa Payload
+          ls -lh Qalta.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Qalta-ipa
+          path: Qalta.ipa
+
+      # Последняя сборка для iPhone всегда по одной ссылке:
+      # https://github.com/<владелец>/qalta-app/releases/download/ios/Qalta.ipa
+      - name: Выложить в Releases (тег ios)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="Сборка ${{ github.run_number }} (${GITHUB_REF_NAME}, ${GITHUB_SHA::7}). Скачайте Qalta.ipa на компьютер и установите на iPhone через Sideloadly."
+          if gh release view ios >/dev/null 2>&1; then
+            gh release upload ios Qalta.ipa --clobber
+            gh release edit ios --notes "$NOTES" --latest=false
+          else
+            gh release create ios Qalta.ipa --title "Qalta для iPhone" --notes "$NOTES" --latest=false
+          fi
