@@ -11,12 +11,15 @@ import 'kaspi_parser.dart';
 import 'product_link.dart';
 import '../platform/http_fetch.dart';
 
-/// Модель Gemini, бесплатная на плане Spark (Firebase AI Logic, Gemini Developer API).
-/// Если Google переименует модели, поменяйте только эту строку.
-const kGeminiModel = 'gemini-3.8-flash';
+/// Основная модель: Gemini 4 Hydrogen — умнее 3.8 Flash и не требует привязки карты
+/// (Firebase AI Logic, Gemini Developer API). Если Google переименует модели, поменяйте эту строку.
+const kGeminiModel = 'gemini-4-hydrogen';
 
-/// Запасные модели, если основная перегружена («model is overloaded» / 503 / 429).
-const kGeminiFallbackModels = ['gemini-3.5-flash-lite', 'gemini-3.6-flash'];
+/// Запасные модели, если основная перегружена, недоступна или исчерпан лимит.
+const kGeminiFallbackModels = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+
+/// Быстрая модель для мелких задач (категория покупки, разбор уведомления банка).
+const kGeminiFastModel = 'gemini-3.8-flash';
 
 /// ИИ-часть приложения. Если Firebase не подключён (демо-режим),
 /// отвечает простыми правилами по вашим же данным.
@@ -133,11 +136,9 @@ ${stats.contextForAi()}''';
 
   Future<String?> dailyTip(Stats s, String lang) async {
     if (!online || s.txs.length < 3) return null;
-    final r = await _model().generateContent([
-      Content.text('Give ONE short personal finance tip (max 2 sentences, in ${_langName(lang)}) '
-          'for this student based on their data. Mention concrete numbers in ₸. No greeting.\n\n${s.contextForAi()}'),
-    ]);
-    return r.text?.trim();
+    final r = await _generateWithFallback('Give ONE short personal finance tip (max 2 sentences, in ${_langName(lang)}) '
+        'for this student based on their data. Mention concrete numbers in ₸. No greeting.\n\n${s.contextForAi()}');
+    return r?.trim();
   }
 
   // ---------- Автокатегория ----------
@@ -155,7 +156,7 @@ ${stats.contextForAi()}''';
     if (!online || title.trim().isEmpty) return 'other';
     try {
       final keys = expenseCats.map((c) => c.key).join(', ');
-      final r = await _model(cfg: GenerationConfig(temperature: 0)).generateContent([
+      final r = await _model(cfg: GenerationConfig(temperature: 0), model: kGeminiFastModel).generateContent([
         Content.text('A payment in Kazakhstan was made at merchant "$title". '
             'Which spending category fits best? Answer with exactly one key from: $keys.'),
       ]).timeout(const Duration(seconds: 8));
@@ -289,7 +290,7 @@ ${stats.contextForAi()}''';
   Future<BankPush?> parseBankPushAi(String title, String text) async {
     if (!online) return null;
     try {
-      final r = await _model(cfg: GenerationConfig(temperature: 0)).generateContent([
+      final r = await _model(cfg: GenerationConfig(temperature: 0), model: kGeminiFastModel).generateContent([
         Content.text('This is a push notification from a Kazakhstan bank app (Kaspi).\n'
             'Title: "$title"\nText: "$text"\n'
             'Is it a completed card payment/purchase/outgoing transfer (expense), money received (income), '
