@@ -139,6 +139,25 @@ const Map<String, Map<String, String>> _s = {
     'ru': 'Не удалось узнать цену автоматически — введите вручную.',
     'en': "Couldn't get the price automatically — enter it manually.",
   },
+  'bad_link': {
+    'kk': 'Сілтеме табылмады. Дүкен қосымшасынан «Бөлісу» → «Көшіру» арқылы сілтемені қойыңыз.',
+    'ru': 'Ссылка не распознана. Скопируйте её в приложении магазина: «Поделиться» → «Копировать» и вставьте сюда.',
+    'en': 'No link found. In the store app tap Share → Copy and paste it here.',
+  },
+  'photo': {'kk': 'Сурет', 'ru': 'Фото', 'en': 'Photo'},
+  'photo_pick': {'kk': 'Галереядан', 'ru': 'Из галереи', 'en': 'Gallery'},
+  'photo_camera': {'kk': 'Камера', 'ru': 'Камера', 'en': 'Camera'},
+  'photo_remove': {'kk': 'Өшіру', 'ru': 'Убрать', 'en': 'Remove'},
+  'price_approx': {
+    'kk': 'Сайттан баға алынбады, ИИ бағалауы',
+    'ru': 'С сайта цену получить не удалось, оценка ИИ',
+    'en': "Couldn't read the store, AI estimate",
+  },
+  'product_found_no_price': {
+    'kk': 'Тауар табылды, бағасын қолмен енгізіңіз',
+    'ru': 'Товар найден, цену введите вручную',
+    'en': 'Product found, enter the price manually',
+  },
   'price_needs_ai': {
     'kk': 'Бағаны сілтеме бойынша табу Firebase қосылғаннан кейін жұмыс істейді.',
     'ru': 'Поиск цены по ссылке заработает после подключения Firebase.',
@@ -182,6 +201,11 @@ const Map<String, Map<String, String>> _s = {
     'kk': 'Android: Kaspi хабарламаларын оқу — Android нұсқасында.',
     'ru': 'Android: чтение уведомлений Kaspi — в Android-версии приложения.',
     'en': 'Android: reading Kaspi notifications — in the Android app.',
+  },
+  'ai_unavailable': {
+    'kk': 'ИИ қазір жауап бере алмады (Google серверлері бос емес). Бір минуттан кейін қайта сұраңыз.',
+    'ru': 'ИИ сейчас не успел ответить: серверы Google перегружены. Попробуйте ещё раз через минуту.',
+    'en': "The AI couldn't answer right now (Google servers are busy). Try again in a minute.",
   },
   'error': {'kk': 'Қате', 'ru': 'Ошибка', 'en': 'Error'},
   'months_short': {

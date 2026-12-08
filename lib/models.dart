@@ -92,6 +92,8 @@ class Goal {
   final bool must; // обязательная или «если останутся деньги»
   final String icon; // headphones | laptop | phone | travel | gift | other
   final DateTime? priceUpdated;
+  /// Фото товара: ссылка с сайта магазина или своё фото (data:image/jpeg;base64,…).
+  final String image;
 
   Goal({
     required this.id,
@@ -103,6 +105,7 @@ class Goal {
     this.must = true,
     this.icon = 'other',
     this.priceUpdated,
+    this.image = '',
   });
 
   double get progress => price <= 0 ? 0 : (saved / price).clamp(0, 1);
@@ -131,6 +134,7 @@ class Goal {
     bool? must,
     String? icon,
     DateTime? priceUpdated,
+    String? image,
   }) =>
       Goal(
         id: id,
@@ -142,6 +146,7 @@ class Goal {
         must: must ?? this.must,
         icon: icon ?? this.icon,
         priceUpdated: priceUpdated ?? this.priceUpdated,
+        image: image ?? this.image,
       );
 
   Map<String, dynamic> toMap() => {
@@ -153,6 +158,7 @@ class Goal {
         'must': must,
         'icon': icon,
         'priceUpdated': priceUpdated?.millisecondsSinceEpoch,
+        'image': image,
       };
 
   factory Goal.fromMap(String id, Map<String, dynamic> m) => Goal(
@@ -169,6 +175,7 @@ class Goal {
             ? null
             : DateTime.fromMillisecondsSinceEpoch(
                 (m['priceUpdated'] as num).toInt()),
+        image: m['image'] as String? ?? '',
       );
 }
 

@@ -1,13 +1,21 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../data/repo.dart';
 import '../l10n.dart' show lessons;
 import '../models.dart';
+import '../platform/http_fetch.dart';
+import '../services/ai.dart' show BadProductLink;
+import '../services/product_link.dart';
 import '../services/categorizer.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/goal_image.dart';
 
 class GoalsScreen extends StatelessWidget {
   const GoalsScreen({super.key});
@@ -96,12 +104,7 @@ class _GoalCardState extends State<_GoalCard> {
       onTap: () => _openEditor(context, g),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(color: context.cs.primary.withValues(alpha: .12), borderRadius: BorderRadius.circular(13)),
-            child: Icon(goalIcons[g.icon] ?? Icons.flag_outlined, color: context.cs.primary),
-          ),
+          GoalImage(image: g.image, icon: g.icon, size: g.image.isEmpty ? 44 : 64),
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -159,7 +162,7 @@ class _GoalCardState extends State<_GoalCard> {
               onPressed: refreshing
                   ? null
                   : () async {
-                      if (!s.cloud) {
+                      if (!s.cloud && !canFetchStores) {
                         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t('price_needs_ai'))));
                         return;
                       }
@@ -167,14 +170,17 @@ class _GoalCardState extends State<_GoalCard> {
                       final messenger = ScaffoldMessenger.of(context);
                       try {
                         final r = await s.ai.findPrice(g.url);
-                        if (r != null) {
-                          await s.saveGoal(g.copyWith(price: r.$2, priceUpdated: DateTime.now()));
-                          messenger.showSnackBar(SnackBar(content: Text('${t('price_updated')}: ${money(r.$2)}')));
+                        if (r.hasPrice) {
+                          await s.saveGoal(g.copyWith(price: r.price, priceUpdated: DateTime.now()));
+                          messenger.showSnackBar(SnackBar(content: Text('${t('price_updated')}: ${r.approx ? '~' : ''}${money(r.price)}')));
                         } else {
                           messenger.showSnackBar(SnackBar(content: Text(t('price_not_found'))));
                         }
+                      } on BadProductLink {
+                        messenger.showSnackBar(SnackBar(content: Text(t('bad_link'))));
                       } catch (e) {
-                        messenger.showSnackBar(SnackBar(content: Text('${t('price_not_found')} ($e)')));
+                        messenger.showSnackBar(SnackBar(content: Text(t('price_not_found'))));
+                        debugPrint('findPrice: $e');
                       }
                       if (mounted) setState(() => refreshing = false);
                     },
@@ -204,6 +210,7 @@ class _GoalEditorState extends State<GoalEditor> {
   late DateTime deadline = widget.goal?.deadline ?? DateTime.now().add(const Duration(days: 90));
   late bool must = widget.goal?.must ?? true;
   late String icon = widget.goal?.icon ?? 'other';
+  late String image = widget.goal?.image ?? '';
   bool finding = false;
   String? info;
   DateTime? priceUpdated;
@@ -221,7 +228,11 @@ class _GoalEditorState extends State<GoalEditor> {
   Future<void> _findPrice(AppState s) async {
     final t = s.t;
     if (url.text.trim().isEmpty) return;
-    if (!s.cloud) {
+    if (parseProductLink(url.text) == null) {
+      setState(() => info = t('bad_link'));
+      return;
+    }
+    if (!s.cloud && !canFetchStores) {
       setState(() => info = t('price_needs_ai'));
       return;
     }
@@ -230,20 +241,71 @@ class _GoalEditorState extends State<GoalEditor> {
       info = null;
     });
     try {
-      final r = await s.ai.findPrice(url.text.trim());
-      if (r == null) {
-        info = t('price_not_found');
-      } else {
-        price.text = r.$2.round().toString();
+      final r = await s.ai.findPrice(url.text);
+      url.text = r.url; // вместо текста «Поделиться» — чистая ссылка
+      if (title.text.trim().isEmpty && r.title.isNotEmpty) title.text = r.title;
+      icon = _guessIcon('${title.text} ${r.title}');
+      // Фото с сайта ставим, если своего ещё нет.
+      if (r.image.isNotEmpty && !image.startsWith('data:')) image = r.image;
+      if (r.hasPrice) {
+        price.text = r.price.round().toString();
         priceUpdated = DateTime.now();
-        if (title.text.trim().isEmpty && r.$1.isNotEmpty) title.text = r.$1;
-        icon = _guessIcon('${title.text} ${r.$1}');
-        info = '${t('price_found')}: ${money(r.$2)}';
+        info = r.approx
+            ? '${t('price_approx')}: ~${money(r.price)} — ${r.title}'
+            : '${t('price_found')} (${r.store}): ${money(r.price)} — ${r.title}';
+      } else {
+        info = r.title.isNotEmpty ? '${t('product_found_no_price')}: ${r.title}' : t('price_not_found');
+        if (r.error != null) info = '$info\n(${_short(r.error!)})';
       }
+    } on BadProductLink {
+      info = t('bad_link');
     } catch (e) {
-      info = '${t('price_not_found')} ($e)';
+      info = '${t('price_not_found')}\n(${_short('$e')})';
+      debugPrint('findPrice: $e');
     }
     if (mounted) setState(() => finding = false);
+  }
+
+  Future<void> _pickPhoto(ImageSource src) async {
+    try {
+      final f = await ImagePicker().pickImage(source: src, maxWidth: 700, maxHeight: 700, imageQuality: 75);
+      if (f == null) return;
+      final bytes = await f.readAsBytes();
+      final mime = f.mimeType ?? (f.name.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg');
+      setState(() => image = 'data:$mime;base64,${base64Encode(bytes)}');
+    } catch (e) {
+      debugPrint('pickPhoto: $e');
+    }
+  }
+
+  Widget _photoRow(AppState s) {
+    final t = s.t;
+    return Row(children: [
+      GoalImage(image: image, icon: icon, size: 72),
+      const SizedBox(width: 12),
+      Expanded(
+        child: Wrap(spacing: 6, runSpacing: 4, children: [
+          OutlinedButton.icon(
+            onPressed: () => _pickPhoto(ImageSource.gallery),
+            icon: const Icon(Icons.photo_library_outlined, size: 18),
+            label: Text(t('photo_pick')),
+          ),
+          if (!kIsWeb)
+            OutlinedButton.icon(
+              onPressed: () => _pickPhoto(ImageSource.camera),
+              icon: const Icon(Icons.photo_camera_outlined, size: 18),
+              label: Text(t('photo_camera')),
+            ),
+          if (image.isNotEmpty)
+            TextButton(onPressed: () => setState(() => image = ''), child: Text(t('photo_remove'))),
+        ]),
+      ),
+    ]);
+  }
+
+  String _short(String e) {
+    final one = e.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return one.length > 140 ? '${one.substring(0, 140)}…' : one;
   }
 
   @override
@@ -291,6 +353,9 @@ class _GoalEditorState extends State<GoalEditor> {
               padding: const EdgeInsets.only(top: 8),
               child: Text(info!, style: TextStyle(color: context.q.muted, fontSize: 12.5)),
             ),
+          const SizedBox(height: 14),
+          Label(t('photo')),
+          _photoRow(s),
           const SizedBox(height: 14),
           Label(t('goal_name')),
           TextField(
@@ -356,6 +421,7 @@ class _GoalEditorState extends State<GoalEditor> {
                 must: must,
                 icon: icon,
                 priceUpdated: priceUpdated ?? widget.goal?.priceUpdated,
+                image: image,
               );
               await s.saveGoal(g);
               if (context.mounted) Navigator.pop(context);

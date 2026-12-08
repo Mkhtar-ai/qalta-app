@@ -8,10 +8,18 @@ import '../theme.dart';
 import 'categorizer.dart';
 import 'insights.dart';
 import 'kaspi_parser.dart';
+import 'product_link.dart';
+import '../platform/http_fetch.dart';
 
-/// Модель Gemini, бесплатная на плане Spark (Firebase AI Logic, Gemini Developer API).
-/// Если Google переименует модели, поменяйте только эту строку.
-const kGeminiModel = 'gemini-3.8-flash';
+/// Основная модель: Gemini 4 Hydrogen — умнее 3.8 Flash и не требует привязки карты
+/// (Firebase AI Logic, Gemini Developer API). Если Google переименует модели, поменяйте эту строку.
+const kGeminiModel = 'gemini-4-hydrogen';
+
+/// Запасные модели, если основная перегружена, недоступна или исчерпан лимит.
+const kGeminiFallbackModels = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+
+/// Быстрая модель для мелких задач (категория покупки, разбор уведомления банка).
+const kGeminiFastModel = 'gemini-3.8-flash';
 
 /// ИИ-часть приложения. Если Firebase не подключён (демо-режим),
 /// отвечает простыми правилами по вашим же данным.
@@ -25,9 +33,9 @@ class Ai {
         _ => 'Russian',
       };
 
-  GenerativeModel _model({String? system, List<Tool>? tools, GenerationConfig? cfg}) =>
+  GenerativeModel _model({String? system, List<Tool>? tools, GenerationConfig? cfg, String model = kGeminiModel}) =>
       FirebaseAI.googleAI().generativeModel(
-        model: kGeminiModel,
+        model: model,
         systemInstruction: system == null ? null : Content.system(system),
         tools: tools,
         generationConfig: cfg,
@@ -51,7 +59,6 @@ Do not give investment advice about specific stocks or crypto. Category keys: fo
 
 USER DATA:
 ${stats.contextForAi()}''';
-    final model = _model(system: system);
     final hist = <Content>[];
     for (final m in history.where((m) => m.text.isNotEmpty).toList().reversed.take(12).toList().reversed) {
       hist.add(m.fromUser ? Content.text(m.text) : Content.model([TextPart(m.text)]));
@@ -60,9 +67,34 @@ ${stats.contextForAi()}''';
     while (hist.isNotEmpty && hist.first.role == 'model') {
       hist.removeAt(0);
     }
-    final chat = model.startChat(history: hist);
-    final r = await chat.sendMessage(Content.text(question));
-    return (r.text ?? '').trim();
+    // Сначала умная модель (с коротким «обдумыванием», чтобы не ждать минуту),
+    // при перегрузке — один повтор, при долгом ответе или ошибке — быстрые запасные модели.
+    final plan = <(String, Duration)>[
+      (kGeminiModel, const Duration(seconds: 45)),
+      for (final m in kGeminiFallbackModels) (m, const Duration(seconds: 25)),
+    ];
+    Object? lastError;
+    var retriedBusy = false;
+    for (var i = 0; i < plan.length; i++) {
+      final (model, limit) = plan[i];
+      try {
+        final cfg = model == kGeminiModel
+            ? GenerationConfig(thinkingConfig: ThinkingConfig.withThinkingLevel(ThinkingLevel.low))
+            : null;
+        final chat = _model(system: system, model: model, cfg: cfg).startChat(history: List.of(hist));
+        final r = await chat.sendMessage(Content.text(question)).timeout(limit);
+        return (r.text ?? '').trim();
+      } catch (e) {
+        lastError = e;
+        final busy = RegExp(r'overload|503|unavailable|429|exhausted', caseSensitive: false).hasMatch('$e');
+        if (busy && !retriedBusy) {
+          retriedBusy = true;
+          await Future<void>.delayed(const Duration(milliseconds: 1500));
+          i--; // ещё раз ту же модель
+        }
+      }
+    }
+    throw AiUnavailable('$lastError');
   }
 
   String _offlineAnswer(String q, Stats s, String lang) {
@@ -118,11 +150,9 @@ ${stats.contextForAi()}''';
 
   Future<String?> dailyTip(Stats s, String lang) async {
     if (!online || s.txs.length < 3) return null;
-    final r = await _model().generateContent([
-      Content.text('Give ONE short personal finance tip (max 2 sentences, in ${_langName(lang)}) '
-          'for this student based on their data. Mention concrete numbers in ₸. No greeting.\n\n${s.contextForAi()}'),
-    ]);
-    return r.text?.trim();
+    final r = await _generateWithFallback('Give ONE short personal finance tip (max 2 sentences, in ${_langName(lang)}) '
+        'for this student based on their data. Mention concrete numbers in ₸. No greeting.\n\n${s.contextForAi()}');
+    return r?.trim();
   }
 
   // ---------- Автокатегория ----------
@@ -140,7 +170,7 @@ ${stats.contextForAi()}''';
     if (!online || title.trim().isEmpty) return 'other';
     try {
       final keys = expenseCats.map((c) => c.key).join(', ');
-      final r = await _model(cfg: GenerationConfig(temperature: 0)).generateContent([
+      final r = await _model(cfg: GenerationConfig(temperature: 0), model: kGeminiFastModel).generateContent([
         Content.text('A payment in Kazakhstan was made at merchant "$title". '
             'Which spending category fits best? Answer with exactly one key from: $keys.'),
       ]).timeout(const Duration(seconds: 8));
@@ -153,30 +183,147 @@ ${stats.contextForAi()}''';
 
   // ---------- Цена товара по ссылке ----------
 
-  /// Возвращает (название, цена) или null.
-  Future<(String, double)?> findPrice(String url) async {
-    if (!online) return null;
-    final model = _model(tools: [Tool.urlContext(), Tool.googleSearch()]);
-    final r = await model.generateContent([
-      Content.text('Open this online store product page: $url\n'
-          'Find the product name and its CURRENT price in Kazakhstani tenge (KZT). '
-          'If the page cannot be opened, search the web for this exact product in the same store. '
-          'Reply ONLY with JSON like {"title":"...","price":123456}. '
-          'If you cannot find the price, reply {"title":"","price":0}.'),
-    ]);
-    final text = r.text ?? '';
-    final m = RegExp(r'\{[^{}]*\}').firstMatch(text);
-    if (m == null) return null;
-    try {
-      final j = jsonDecode(m.group(0)!) as Map<String, dynamic>;
-      final price = (j['price'] is num)
-          ? (j['price'] as num).toDouble()
-          : parseAmount('${j['price']}') ?? 0;
-      if (price <= 0) return null;
-      return ((j['title'] as String?) ?? '', price);
-    } catch (_) {
-      return null;
+  /// Ищет товар и его цену по ссылке (или по тексту «Поделиться» из приложения магазина).
+  /// 1) На телефоне — читает магазин напрямую (Kaspi: официальный список предложений, другие — разметку страницы).
+  /// 2) Если не вышло или это веб-версия — спрашивает Gemini (страница + поиск Google).
+  /// Бросает [BadProductLink], если в тексте нет ссылки.
+  Future<PriceResult> findPrice(String input) async {
+    final link = parseProductLink(input);
+    if (link == null) throw const BadProductLink();
+    var title = '';
+    var price = 0.0;
+    var image = '';
+    var url = link.url;
+    var kaspiId = link.kaspiId;
+
+    if (canFetchStores) {
+      final page = await httpGet(link.url);
+      if (page != null) {
+        url = page.finalUrl;
+        if (kaspiId == null && link.isKaspi) kaspiId = parseProductLink(page.finalUrl)?.kaspiId;
+        final r = parseProductHtml(page.body, baseUrl: page.finalUrl);
+        title = r.title;
+        price = r.price;
+        image = r.image;
+      }
+      if (kaspiId != null) {
+        final body = await httpPostJson(
+          'https://kaspi.kz/yml/offer-view/offers/$kaspiId',
+          jsonEncode({'cityId': '750000000', 'id': kaspiId, 'limit': 64, 'page': 0, 'sortOption': 'PRICE'}),
+          headers: {'Referer': 'https://kaspi.kz/shop/p/$kaspiId/'},
+        );
+        if (body != null) {
+          final k = parseKaspiOffers(body);
+          if (k.price > 0) price = k.price; // самая низкая цена среди продавцов
+          if (title.isEmpty) title = k.title;
+        }
+      }
     }
+
+    var approx = false;
+    String? error;
+    if (price <= 0 && online) {
+      final hint = title.isNotEmpty ? title : link.titleHint;
+      final ai = await _priceFromAi(url, link.store, hint);
+      if (ai.price > 0) {
+        price = ai.price;
+        approx = ai.approx;
+      }
+      if (title.isEmpty) title = ai.title;
+      if (image.isEmpty) image = ai.image;
+      error = ai.error;
+    } else if (image.isEmpty && online) {
+      // Цену взяли с сайта, а фото нет — спросим только фото.
+      final r = await _generateWithFallback(
+          'Open this product page from ${link.store}: $url\n'
+          'Find the direct URL of the main product photo (a .jpg/.png/.webp image file on the store CDN). '
+          'Reply ONLY with JSON like {"title":"...","image":"https://..."}.',
+          tools: [Tool.urlContext(), Tool.googleSearch()]);
+      image = parseAiPriceJson(r ?? '')?.image ?? '';
+    }
+    if (title.isEmpty) title = link.titleHint;
+    return PriceResult(
+        title: title, price: price, store: link.store, url: url, image: image, approx: approx, error: error);
+  }
+
+  /// Несколько попыток по очереди: страница + поиск → только поиск → только страница →
+  /// оценка по знаниям модели (помечается как «примерно»). Ошибка одной попытки не ломает остальные.
+  Future<({String title, double price, String image, bool approx, String? error})> _priceFromAi(
+      String url, String store, String hint) async {
+    final about = hint.isEmpty ? '' : 'The product is probably: "$hint".\n';
+    const answer = 'Reply ONLY with JSON like {"title":"...","price":123456,"image":"https://..."} '
+        '(price in KZT, a number; image = direct URL of the main product photo from the store page or CDN, '
+        'or "" if you do not have a real one — never invent a URL). '
+        'If you cannot find the price, reply {"title":"<product name if known>","price":0,"image":""}.';
+    final pagePrompt = 'Open this product page from the online store $store (Kazakhstan): $url\n$about'
+        'Find the product name and its CURRENT price in Kazakhstani tenge (KZT). '
+        'If the page cannot be opened, search Google for this exact product on $store and use the price shown there. $answer';
+    String searchPrompt(String h) => 'Search Google for the current price of "$h" on $store in Kazakhstan (store page: $url). '
+        'Use the price in tenge (KZT) from $store if found, otherwise the typical price in other Kazakhstan stores. $answer';
+
+    var name = '';
+    var img = '';
+    String? lastError;
+    Future<({String title, double price, String image})?> tryAsk(String prompt, List<Tool>? tools) async {
+      final r = await _generateWithFallback(prompt, tools: tools, onError: (e) => lastError = e);
+      if (r == null) return null;
+      final j = parseAiPriceJson(r);
+      if (j != null && name.isEmpty && j.title.isNotEmpty) name = j.title;
+      if (j != null && img.isEmpty) img = j.image;
+      return j;
+    }
+
+    final attempts = <(String, List<Tool>?)>[
+      (pagePrompt, [Tool.urlContext(), Tool.googleSearch()]),
+      if (hint.isNotEmpty) (searchPrompt(hint), [Tool.googleSearch()]),
+      (pagePrompt, [Tool.urlContext()]),
+    ];
+    final clock = Stopwatch()..start();
+    for (final (prompt, tools) in attempts) {
+      if (clock.elapsed > const Duration(seconds: 50)) break; // не держим человека дольше минуты
+      final j = await tryAsk(prompt, tools);
+      if (j != null && j.price > 0) {
+        return (title: j.title.isEmpty ? name : j.title, price: j.price, image: img, approx: false, error: null);
+      }
+    }
+    // Последний вариант — оценка без интернета, по знаниям модели.
+    final h = hint.isNotEmpty ? hint : name;
+    if (h.isNotEmpty) {
+      final j = await tryAsk(
+          'What is the usual retail price in Kazakhstan, in tenge (KZT), of this product: "$h" (sold on $store, $url)? '
+          'Give your best realistic estimate. $answer',
+          null);
+      if (j != null && j.price > 0) return (title: name.isEmpty ? h : name, price: j.price, image: img, approx: true, error: null);
+    }
+    return (title: name, price: 0.0, image: img, approx: false, error: lastError);
+  }
+
+  /// Запрос к Gemini с повтором: если модель перегружена или упала,
+  /// ждём немного и пробуем ещё раз, потом — запасные модели.
+  Future<String?> _generateWithFallback(String prompt,
+      {List<Tool>? tools, void Function(String error)? onError}) async {
+    final models = [kGeminiModel, ...kGeminiFallbackModels];
+    var retriedBusy = false;
+    for (var i = 0; i < models.length; i++) {
+      final model = models[i];
+      try {
+        final cfg = model == kGeminiModel
+            ? GenerationConfig(thinkingConfig: ThinkingConfig.withThinkingLevel(ThinkingLevel.low))
+            : null;
+        final r = await _model(tools: tools, model: model, cfg: cfg)
+            .generateContent([Content.text(prompt)]).timeout(Duration(seconds: model == kGeminiModel ? 35 : 25));
+        return r.text ?? '';
+      } catch (e) {
+        onError?.call('$e');
+        final busy = RegExp(r'overload|503|unavailable|429|exhausted', caseSensitive: false).hasMatch('$e');
+        if (busy && !retriedBusy) {
+          retriedBusy = true;
+          await Future<void>.delayed(const Duration(milliseconds: 1500));
+          i--;
+        }
+      }
+    }
+    return null;
   }
 
   // ---------- Уведомление банка незнакомого формата ----------
@@ -185,7 +332,7 @@ ${stats.contextForAi()}''';
   Future<BankPush?> parseBankPushAi(String title, String text) async {
     if (!online) return null;
     try {
-      final r = await _model(cfg: GenerationConfig(temperature: 0)).generateContent([
+      final r = await _model(cfg: GenerationConfig(temperature: 0), model: kGeminiFastModel).generateContent([
         Content.text('This is a push notification from a Kazakhstan bank app (Kaspi).\n'
             'Title: "$title"\nText: "$text"\n'
             'Is it a completed card payment/purchase/outgoing transfer (expense), money received (income), '
@@ -206,4 +353,40 @@ ${stats.contextForAi()}''';
       return null;
     }
   }
+}
+
+class PriceResult {
+  final String title;
+  final double price;
+  final String store;
+  final String url;
+  /// Ссылка на фото товара или ''.
+  final String image;
+  /// Цена — оценка ИИ, а не с сайта магазина.
+  final bool approx;
+  /// Текст ошибки ИИ (для диагностики), если цену не нашли.
+  final String? error;
+  const PriceResult(
+      {required this.title,
+      required this.price,
+      required this.store,
+      required this.url,
+      this.image = '',
+      this.approx = false,
+      this.error});
+  bool get hasPrice => price > 0;
+}
+
+class BadProductLink implements Exception {
+  const BadProductLink();
+  @override
+  String toString() => 'no link';
+}
+
+/// ИИ не ответил (перегрузка, долгий ответ, нет сети).
+class AiUnavailable implements Exception {
+  final String details;
+  const AiUnavailable(this.details);
+  @override
+  String toString() => details;
 }

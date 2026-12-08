@@ -428,7 +428,8 @@ class AppState extends ChangeNotifier {
       final a = await ai.answer(history: history, question: q.trim(), stats: stats, lang: lang);
       chat.add(ChatMsg(false, a.isEmpty ? '…' : a));
     } catch (e) {
-      chat.add(ChatMsg(false, '${t('error')}: $e'));
+      debugPrint('ai.answer: $e');
+      chat.add(ChatMsg(false, t('ai_unavailable')));
     }
     aiBusy = false;
     notifyListeners();
