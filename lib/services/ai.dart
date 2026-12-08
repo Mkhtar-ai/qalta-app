@@ -190,43 +190,68 @@ ${stats.contextForAi()}''';
       }
     }
 
+    var approx = false;
+    String? error;
     if (price <= 0 && online) {
       final hint = title.isNotEmpty ? title : link.titleHint;
       final ai = await _priceFromAi(url, link.store, hint);
-      if (ai != null) {
-        if (ai.price > 0) price = ai.price;
-        if (title.isEmpty) title = ai.title;
+      if (ai.price > 0) {
+        price = ai.price;
+        approx = ai.approx;
       }
+      if (title.isEmpty) title = ai.title;
+      error = ai.error;
     }
     if (title.isEmpty) title = link.titleHint;
-    return PriceResult(title: title, price: price, store: link.store, url: url);
+    return PriceResult(title: title, price: price, store: link.store, url: url, approx: approx, error: error);
   }
 
-  Future<({String title, double price})?> _priceFromAi(String url, String store, String hint) async {
+  /// Несколько попыток по очереди: страница + поиск → только поиск → только страница →
+  /// оценка по знаниям модели (помечается как «примерно»). Ошибка одной попытки не ломает остальные.
+  Future<({String title, double price, bool approx, String? error})> _priceFromAi(
+      String url, String store, String hint) async {
     final about = hint.isEmpty ? '' : 'The product is probably: "$hint".\n';
-    // Сначала — открыть страницу (+ поиск, если сайт не пускает).
-    try {
-      final r = await _model(tools: [Tool.urlContext(), Tool.googleSearch()]).generateContent([
-        Content.text('Open this product page from the online store $store (Kazakhstan): $url\n$about'
-            'Find the product name and its CURRENT price in Kazakhstani tenge (KZT). '
-            'If the page cannot be opened, search Google for this exact product on $store and use the price shown there. '
-            'Reply ONLY with JSON like {"title":"...","price":123456}. '
-            'If you really cannot find the price, reply {"title":"<product name if known>","price":0}.'),
-      ]).timeout(const Duration(seconds: 40));
-      final j = parseAiPriceJson(r.text ?? '');
-      if (j != null && j.price > 0) return j;
-      if (hint.isEmpty && (j == null || j.title.isEmpty)) return j;
-      hint = hint.isEmpty ? j!.title : hint;
-    } catch (_) {
-      if (hint.isEmpty) rethrow;
+    const answer = 'Reply ONLY with JSON like {"title":"...","price":123456} (price in KZT, a number). '
+        'If you cannot find the price, reply {"title":"<product name if known>","price":0}.';
+    final pagePrompt = 'Open this product page from the online store $store (Kazakhstan): $url\n$about'
+        'Find the product name and its CURRENT price in Kazakhstani tenge (KZT). '
+        'If the page cannot be opened, search Google for this exact product on $store and use the price shown there. $answer';
+    String searchPrompt(String h) => 'Search Google for the current price of "$h" on $store in Kazakhstan (store page: $url). '
+        'Use the price in tenge (KZT) from $store if found, otherwise the typical price in other Kazakhstan stores. $answer';
+
+    var name = '';
+    String? lastError;
+    Future<({String title, double price})?> tryAsk(String prompt, List<Tool>? tools) async {
+      try {
+        final r = await _model(tools: tools).generateContent([Content.text(prompt)]).timeout(const Duration(seconds: 35));
+        final j = parseAiPriceJson(r.text ?? '');
+        if (j != null && name.isEmpty && j.title.isNotEmpty) name = j.title;
+        return j;
+      } catch (e) {
+        lastError = '$e';
+        return null;
+      }
     }
-    // Запасной путь — только поиск Google по названию товара.
-    final r = await _model(tools: [Tool.googleSearch()]).generateContent([
-      Content.text('Search Google for the current price of "$hint" on $store in Kazakhstan (store page: $url). '
-          'Use the price in tenge (KZT) from $store if found, otherwise the typical price in other Kazakhstan stores. '
-          'Reply ONLY with JSON like {"title":"...","price":123456}. If not found: {"title":"","price":0}.'),
-    ]).timeout(const Duration(seconds: 40));
-    return parseAiPriceJson(r.text ?? '');
+
+    final attempts = <(String, List<Tool>?)>[
+      (pagePrompt, [Tool.urlContext(), Tool.googleSearch()]),
+      if (hint.isNotEmpty) (searchPrompt(hint), [Tool.googleSearch()]),
+      (pagePrompt, [Tool.urlContext()]),
+    ];
+    for (final (prompt, tools) in attempts) {
+      final j = await tryAsk(prompt, tools);
+      if (j != null && j.price > 0) return (title: j.title.isEmpty ? name : j.title, price: j.price, approx: false, error: null);
+    }
+    // Последний вариант — оценка без интернета, по знаниям модели.
+    final h = hint.isNotEmpty ? hint : name;
+    if (h.isNotEmpty) {
+      final j = await tryAsk(
+          'What is the usual retail price in Kazakhstan, in tenge (KZT), of this product: "$h" (sold on $store, $url)? '
+          'Give your best realistic estimate. $answer',
+          null);
+      if (j != null && j.price > 0) return (title: name.isEmpty ? h : name, price: j.price, approx: true, error: null);
+    }
+    return (title: name, price: 0.0, approx: false, error: lastError);
   }
 
   // ---------- Уведомление банка незнакомого формата ----------
@@ -263,7 +288,12 @@ class PriceResult {
   final double price;
   final String store;
   final String url;
-  const PriceResult({required this.title, required this.price, required this.store, required this.url});
+  /// Цена — оценка ИИ, а не с сайта магазина.
+  final bool approx;
+  /// Текст ошибки ИИ (для диагностики), если цену не нашли.
+  final String? error;
+  const PriceResult(
+      {required this.title, required this.price, required this.store, required this.url, this.approx = false, this.error});
   bool get hasPrice => price > 0;
 }
 

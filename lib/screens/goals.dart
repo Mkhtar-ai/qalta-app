@@ -172,7 +172,7 @@ class _GoalCardState extends State<_GoalCard> {
                         final r = await s.ai.findPrice(g.url);
                         if (r.hasPrice) {
                           await s.saveGoal(g.copyWith(price: r.price, priceUpdated: DateTime.now()));
-                          messenger.showSnackBar(SnackBar(content: Text('${t('price_updated')}: ${money(r.price)}')));
+                          messenger.showSnackBar(SnackBar(content: Text('${t('price_updated')}: ${r.approx ? '~' : ''}${money(r.price)}')));
                         } else {
                           messenger.showSnackBar(SnackBar(content: Text(t('price_not_found'))));
                         }
@@ -247,17 +247,25 @@ class _GoalEditorState extends State<GoalEditor> {
       if (r.hasPrice) {
         price.text = r.price.round().toString();
         priceUpdated = DateTime.now();
-        info = '${t('price_found')} (${r.store}): ${money(r.price)}';
+        info = r.approx
+            ? '${t('price_approx')}: ~${money(r.price)} — ${r.title}'
+            : '${t('price_found')} (${r.store}): ${money(r.price)} — ${r.title}';
       } else {
         info = r.title.isNotEmpty ? '${t('product_found_no_price')}: ${r.title}' : t('price_not_found');
+        if (r.error != null) info = '$info\n(${_short(r.error!)})';
       }
     } on BadProductLink {
       info = t('bad_link');
     } catch (e) {
-      info = t('price_not_found');
+      info = '${t('price_not_found')}\n(${_short('$e')})';
       debugPrint('findPrice: $e');
     }
     if (mounted) setState(() => finding = false);
+  }
+
+  String _short(String e) {
+    final one = e.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return one.length > 140 ? '${one.substring(0, 140)}…' : one;
   }
 
   @override

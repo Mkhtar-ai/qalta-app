@@ -144,6 +144,11 @@ const Map<String, Map<String, String>> _s = {
     'ru': 'Ссылка не распознана. Скопируйте её в приложении магазина: «Поделиться» → «Копировать» и вставьте сюда.',
     'en': 'No link found. In the store app tap Share → Copy and paste it here.',
   },
+  'price_approx': {
+    'kk': 'Сайттан баға алынбады, ИИ бағалауы',
+    'ru': 'С сайта цену получить не удалось, оценка ИИ',
+    'en': "Couldn't read the store, AI estimate",
+  },
   'product_found_no_price': {
     'kk': 'Тауар табылды, бағасын қолмен енгізіңіз',
     'ru': 'Товар найден, цену введите вручную',
