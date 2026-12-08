@@ -8,6 +8,8 @@ import '../theme.dart';
 import 'categorizer.dart';
 import 'insights.dart';
 import 'kaspi_parser.dart';
+import 'product_link.dart';
+import '../platform/http_fetch.dart';
 
 /// Модель Gemini, бесплатная на плане Spark (Firebase AI Logic, Gemini Developer API).
 /// Если Google переименует модели, поменяйте только эту строку.
@@ -153,30 +155,78 @@ ${stats.contextForAi()}''';
 
   // ---------- Цена товара по ссылке ----------
 
-  /// Возвращает (название, цена) или null.
-  Future<(String, double)?> findPrice(String url) async {
-    if (!online) return null;
-    final model = _model(tools: [Tool.urlContext(), Tool.googleSearch()]);
-    final r = await model.generateContent([
-      Content.text('Open this online store product page: $url\n'
-          'Find the product name and its CURRENT price in Kazakhstani tenge (KZT). '
-          'If the page cannot be opened, search the web for this exact product in the same store. '
-          'Reply ONLY with JSON like {"title":"...","price":123456}. '
-          'If you cannot find the price, reply {"title":"","price":0}.'),
-    ]);
-    final text = r.text ?? '';
-    final m = RegExp(r'\{[^{}]*\}').firstMatch(text);
-    if (m == null) return null;
-    try {
-      final j = jsonDecode(m.group(0)!) as Map<String, dynamic>;
-      final price = (j['price'] is num)
-          ? (j['price'] as num).toDouble()
-          : parseAmount('${j['price']}') ?? 0;
-      if (price <= 0) return null;
-      return ((j['title'] as String?) ?? '', price);
-    } catch (_) {
-      return null;
+  /// Ищет товар и его цену по ссылке (или по тексту «Поделиться» из приложения магазина).
+  /// 1) На телефоне — читает магазин напрямую (Kaspi: официальный список предложений, другие — разметку страницы).
+  /// 2) Если не вышло или это веб-версия — спрашивает Gemini (страница + поиск Google).
+  /// Бросает [BadProductLink], если в тексте нет ссылки.
+  Future<PriceResult> findPrice(String input) async {
+    final link = parseProductLink(input);
+    if (link == null) throw const BadProductLink();
+    var title = '';
+    var price = 0.0;
+    var url = link.url;
+    var kaspiId = link.kaspiId;
+
+    if (canFetchStores) {
+      final page = await httpGet(link.url);
+      if (page != null) {
+        url = page.finalUrl;
+        if (kaspiId == null && link.isKaspi) kaspiId = parseProductLink(page.finalUrl)?.kaspiId;
+        final r = parseProductHtml(page.body);
+        title = r.title;
+        price = r.price;
+      }
+      if (kaspiId != null) {
+        final body = await httpPostJson(
+          'https://kaspi.kz/yml/offer-view/offers/$kaspiId',
+          jsonEncode({'cityId': '750000000', 'id': kaspiId, 'limit': 64, 'page': 0, 'sortOption': 'PRICE'}),
+          headers: {'Referer': 'https://kaspi.kz/shop/p/$kaspiId/'},
+        );
+        if (body != null) {
+          final k = parseKaspiOffers(body);
+          if (k.price > 0) price = k.price; // самая низкая цена среди продавцов
+          if (title.isEmpty) title = k.title;
+        }
+      }
     }
+
+    if (price <= 0 && online) {
+      final hint = title.isNotEmpty ? title : link.titleHint;
+      final ai = await _priceFromAi(url, link.store, hint);
+      if (ai != null) {
+        if (ai.price > 0) price = ai.price;
+        if (title.isEmpty) title = ai.title;
+      }
+    }
+    if (title.isEmpty) title = link.titleHint;
+    return PriceResult(title: title, price: price, store: link.store, url: url);
+  }
+
+  Future<({String title, double price})?> _priceFromAi(String url, String store, String hint) async {
+    final about = hint.isEmpty ? '' : 'The product is probably: "$hint".\n';
+    // Сначала — открыть страницу (+ поиск, если сайт не пускает).
+    try {
+      final r = await _model(tools: [Tool.urlContext(), Tool.googleSearch()]).generateContent([
+        Content.text('Open this product page from the online store $store (Kazakhstan): $url\n$about'
+            'Find the product name and its CURRENT price in Kazakhstani tenge (KZT). '
+            'If the page cannot be opened, search Google for this exact product on $store and use the price shown there. '
+            'Reply ONLY with JSON like {"title":"...","price":123456}. '
+            'If you really cannot find the price, reply {"title":"<product name if known>","price":0}.'),
+      ]).timeout(const Duration(seconds: 40));
+      final j = parseAiPriceJson(r.text ?? '');
+      if (j != null && j.price > 0) return j;
+      if (hint.isEmpty && (j == null || j.title.isEmpty)) return j;
+      hint = hint.isEmpty ? j!.title : hint;
+    } catch (_) {
+      if (hint.isEmpty) rethrow;
+    }
+    // Запасной путь — только поиск Google по названию товара.
+    final r = await _model(tools: [Tool.googleSearch()]).generateContent([
+      Content.text('Search Google for the current price of "$hint" on $store in Kazakhstan (store page: $url). '
+          'Use the price in tenge (KZT) from $store if found, otherwise the typical price in other Kazakhstan stores. '
+          'Reply ONLY with JSON like {"title":"...","price":123456}. If not found: {"title":"","price":0}.'),
+    ]).timeout(const Duration(seconds: 40));
+    return parseAiPriceJson(r.text ?? '');
   }
 
   // ---------- Уведомление банка незнакомого формата ----------
@@ -206,4 +256,19 @@ ${stats.contextForAi()}''';
       return null;
     }
   }
+}
+
+class PriceResult {
+  final String title;
+  final double price;
+  final String store;
+  final String url;
+  const PriceResult({required this.title, required this.price, required this.store, required this.url});
+  bool get hasPrice => price > 0;
+}
+
+class BadProductLink implements Exception {
+  const BadProductLink();
+  @override
+  String toString() => 'no link';
 }

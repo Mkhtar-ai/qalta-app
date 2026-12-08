@@ -4,6 +4,9 @@ import 'package:provider/provider.dart';
 import '../data/repo.dart';
 import '../l10n.dart' show lessons;
 import '../models.dart';
+import '../platform/http_fetch.dart';
+import '../services/ai.dart' show BadProductLink;
+import '../services/product_link.dart';
 import '../services/categorizer.dart';
 import '../state.dart';
 import '../theme.dart';
@@ -159,7 +162,7 @@ class _GoalCardState extends State<_GoalCard> {
               onPressed: refreshing
                   ? null
                   : () async {
-                      if (!s.cloud) {
+                      if (!s.cloud && !canFetchStores) {
                         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t('price_needs_ai'))));
                         return;
                       }
@@ -167,14 +170,17 @@ class _GoalCardState extends State<_GoalCard> {
                       final messenger = ScaffoldMessenger.of(context);
                       try {
                         final r = await s.ai.findPrice(g.url);
-                        if (r != null) {
-                          await s.saveGoal(g.copyWith(price: r.$2, priceUpdated: DateTime.now()));
-                          messenger.showSnackBar(SnackBar(content: Text('${t('price_updated')}: ${money(r.$2)}')));
+                        if (r.hasPrice) {
+                          await s.saveGoal(g.copyWith(price: r.price, priceUpdated: DateTime.now()));
+                          messenger.showSnackBar(SnackBar(content: Text('${t('price_updated')}: ${money(r.price)}')));
                         } else {
                           messenger.showSnackBar(SnackBar(content: Text(t('price_not_found'))));
                         }
+                      } on BadProductLink {
+                        messenger.showSnackBar(SnackBar(content: Text(t('bad_link'))));
                       } catch (e) {
-                        messenger.showSnackBar(SnackBar(content: Text('${t('price_not_found')} ($e)')));
+                        messenger.showSnackBar(SnackBar(content: Text(t('price_not_found'))));
+                        debugPrint('findPrice: $e');
                       }
                       if (mounted) setState(() => refreshing = false);
                     },
@@ -221,7 +227,11 @@ class _GoalEditorState extends State<GoalEditor> {
   Future<void> _findPrice(AppState s) async {
     final t = s.t;
     if (url.text.trim().isEmpty) return;
-    if (!s.cloud) {
+    if (parseProductLink(url.text) == null) {
+      setState(() => info = t('bad_link'));
+      return;
+    }
+    if (!s.cloud && !canFetchStores) {
       setState(() => info = t('price_needs_ai'));
       return;
     }
@@ -230,18 +240,22 @@ class _GoalEditorState extends State<GoalEditor> {
       info = null;
     });
     try {
-      final r = await s.ai.findPrice(url.text.trim());
-      if (r == null) {
-        info = t('price_not_found');
-      } else {
-        price.text = r.$2.round().toString();
+      final r = await s.ai.findPrice(url.text);
+      url.text = r.url; // вместо текста «Поделиться» — чистая ссылка
+      if (title.text.trim().isEmpty && r.title.isNotEmpty) title.text = r.title;
+      icon = _guessIcon('${title.text} ${r.title}');
+      if (r.hasPrice) {
+        price.text = r.price.round().toString();
         priceUpdated = DateTime.now();
-        if (title.text.trim().isEmpty && r.$1.isNotEmpty) title.text = r.$1;
-        icon = _guessIcon('${title.text} ${r.$1}');
-        info = '${t('price_found')}: ${money(r.$2)}';
+        info = '${t('price_found')} (${r.store}): ${money(r.price)}';
+      } else {
+        info = r.title.isNotEmpty ? '${t('product_found_no_price')}: ${r.title}' : t('price_not_found');
       }
+    } on BadProductLink {
+      info = t('bad_link');
     } catch (e) {
-      info = '${t('price_not_found')} ($e)';
+      info = t('price_not_found');
+      debugPrint('findPrice: $e');
     }
     if (mounted) setState(() => finding = false);
   }
