@@ -67,20 +67,34 @@ ${stats.contextForAi()}''';
     while (hist.isNotEmpty && hist.first.role == 'model') {
       hist.removeAt(0);
     }
-    // Если модель перегружена — повтор и запасные модели.
-    final models = [kGeminiModel, kGeminiModel, ...kGeminiFallbackModels];
+    // Сначала умная модель (с коротким «обдумыванием», чтобы не ждать минуту),
+    // при перегрузке — один повтор, при долгом ответе или ошибке — быстрые запасные модели.
+    final plan = <(String, Duration)>[
+      (kGeminiModel, const Duration(seconds: 45)),
+      for (final m in kGeminiFallbackModels) (m, const Duration(seconds: 25)),
+    ];
     Object? lastError;
-    for (var i = 0; i < models.length; i++) {
+    var retriedBusy = false;
+    for (var i = 0; i < plan.length; i++) {
+      final (model, limit) = plan[i];
       try {
-        final chat = _model(system: system, model: models[i]).startChat(history: hist);
-        final r = await chat.sendMessage(Content.text(question)).timeout(const Duration(seconds: 40));
+        final cfg = model == kGeminiModel
+            ? GenerationConfig(thinkingConfig: ThinkingConfig.withThinkingLevel(ThinkingLevel.low))
+            : null;
+        final chat = _model(system: system, model: model, cfg: cfg).startChat(history: List.of(hist));
+        final r = await chat.sendMessage(Content.text(question)).timeout(limit);
         return (r.text ?? '').trim();
       } catch (e) {
         lastError = e;
-        if (i < models.length - 1) await Future<void>.delayed(Duration(milliseconds: 800 * (i + 1)));
+        final busy = RegExp(r'overload|503|unavailable|429|exhausted', caseSensitive: false).hasMatch('$e');
+        if (busy && !retriedBusy) {
+          retriedBusy = true;
+          await Future<void>.delayed(const Duration(milliseconds: 1500));
+          i--; // ещё раз ту же модель
+        }
       }
     }
-    throw lastError!;
+    throw AiUnavailable('$lastError');
   }
 
   String _offlineAnswer(String q, Stats s, String lang) {
@@ -264,7 +278,9 @@ ${stats.contextForAi()}''';
       if (hint.isNotEmpty) (searchPrompt(hint), [Tool.googleSearch()]),
       (pagePrompt, [Tool.urlContext()]),
     ];
+    final clock = Stopwatch()..start();
     for (final (prompt, tools) in attempts) {
+      if (clock.elapsed > const Duration(seconds: 50)) break; // не держим человека дольше минуты
       final j = await tryAsk(prompt, tools);
       if (j != null && j.price > 0) {
         return (title: j.title.isEmpty ? name : j.title, price: j.price, image: img, approx: false, error: null);
@@ -286,17 +302,25 @@ ${stats.contextForAi()}''';
   /// ждём немного и пробуем ещё раз, потом — запасные модели.
   Future<String?> _generateWithFallback(String prompt,
       {List<Tool>? tools, void Function(String error)? onError}) async {
-    final models = [kGeminiModel, kGeminiModel, ...kGeminiFallbackModels];
+    final models = [kGeminiModel, ...kGeminiFallbackModels];
+    var retriedBusy = false;
     for (var i = 0; i < models.length; i++) {
+      final model = models[i];
       try {
-        final r = await _model(tools: tools, model: models[i])
-            .generateContent([Content.text(prompt)]).timeout(const Duration(seconds: 35));
+        final cfg = model == kGeminiModel
+            ? GenerationConfig(thinkingConfig: ThinkingConfig.withThinkingLevel(ThinkingLevel.low))
+            : null;
+        final r = await _model(tools: tools, model: model, cfg: cfg)
+            .generateContent([Content.text(prompt)]).timeout(Duration(seconds: model == kGeminiModel ? 35 : 25));
         return r.text ?? '';
       } catch (e) {
         onError?.call('$e');
-        final busy = RegExp(r'overload|503|unavailable|429|exhausted|quota|try again', caseSensitive: false)
-            .hasMatch('$e');
-        if (busy && i < models.length - 1) await Future<void>.delayed(Duration(milliseconds: 800 * (i + 1)));
+        final busy = RegExp(r'overload|503|unavailable|429|exhausted', caseSensitive: false).hasMatch('$e');
+        if (busy && !retriedBusy) {
+          retriedBusy = true;
+          await Future<void>.delayed(const Duration(milliseconds: 1500));
+          i--;
+        }
       }
     }
     return null;
@@ -357,4 +381,12 @@ class BadProductLink implements Exception {
   const BadProductLink();
   @override
   String toString() => 'no link';
+}
+
+/// ИИ не ответил (перегрузка, долгий ответ, нет сети).
+class AiUnavailable implements Exception {
+  final String details;
+  const AiUnavailable(this.details);
+  @override
+  String toString() => details;
 }

@@ -202,6 +202,11 @@ const Map<String, Map<String, String>> _s = {
     'ru': 'Android: чтение уведомлений Kaspi — в Android-версии приложения.',
     'en': 'Android: reading Kaspi notifications — in the Android app.',
   },
+  'ai_unavailable': {
+    'kk': 'ИИ қазір жауап бере алмады (Google серверлері бос емес). Бір минуттан кейін қайта сұраңыз.',
+    'ru': 'ИИ сейчас не успел ответить: серверы Google перегружены. Попробуйте ещё раз через минуту.',
+    'en': "The AI couldn't answer right now (Google servers are busy). Try again in a minute.",
+  },
   'error': {'kk': 'Қате', 'ru': 'Ошибка', 'en': 'Error'},
   'months_short': {
     'kk': 'Қаң,Ақп,Нау,Сәу,Мам,Мау,Шіл,Там,Қыр,Қаз,Қар,Жел',
