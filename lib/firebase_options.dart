@@ -26,11 +26,22 @@ class DefaultFirebaseOptions {
     storageBucket: 'qalta-6b9ce.firebasestorage.app',
   );
 
-  // iPhone-приложение в Firebase ещё не добавлено: на iOS пока демо-режим.
+  // iPhone-приложение kz.qalta.qalta (из GoogleService-Info.plist).
+  static const FirebaseOptions ios = FirebaseOptions(
+    apiKey: 'AIzaSyBKxIccOy9GnY553Y9mLfVJTUoDibvTNSw',
+    appId: '1:586405501500:ios:03e0bb71d786cdf6d68139',
+    messagingSenderId: '586405501500',
+    projectId: 'qalta-6b9ce',
+    storageBucket: 'qalta-6b9ce.firebasestorage.app',
+    iosClientId: '586405501500-gn3imug17nki1r3buqu7eaug53aje2oj.apps.googleusercontent.com',
+    iosBundleId: 'kz.qalta.qalta',
+  );
+
   static FirebaseOptions? get _platform => kIsWeb
       ? web
       : switch (defaultTargetPlatform) {
           TargetPlatform.android => android,
+          TargetPlatform.iOS => ios,
           _ => null,
         };
 

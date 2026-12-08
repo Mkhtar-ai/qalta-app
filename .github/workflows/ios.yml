@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   ipa:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -28,11 +28,11 @@ jobs:
           channel: stable
           cache: true
 
-      - run: xcodebuild -version
+      - run: xcodebuild -version && sw_vers
       - run: flutter pub get
 
       - name: Собрать приложение для iPhone (без подписи)
-        run: flutter build ios --release --no-codesign --build-number=${{ github.run_number }}
+        run: flutter build ios --release --no-codesign --dart-define=QALTA_GOOGLE_MOBILE=true --build-number=${{ github.run_number }}
 
       - name: Упаковать в Qalta.ipa
         run: |
