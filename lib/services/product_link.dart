@@ -157,10 +157,11 @@ String _titleFromPath(Uri uri) {
 
 // ---------------- Разбор ответа магазина ----------------
 
-/// Название и цена со страницы товара (JSON-LD, Open Graph, микроразметка).
-({String title, double price}) parseProductHtml(String html) {
+/// Название, цена и фото со страницы товара (JSON-LD, Open Graph, микроразметка).
+({String title, double price, String image}) parseProductHtml(String html, {String baseUrl = ''}) {
   var title = '';
   var price = 0.0;
+  var image = '';
 
   for (final m in RegExp(r'<script[^>]+application/ld\+json[^>]*>([\s\S]*?)</script>', caseSensitive: false)
       .allMatches(html)) {
@@ -169,6 +170,7 @@ String _titleFromPath(Uri uri) {
       if (r != null) {
         if (title.isEmpty) title = r.title;
         if (price <= 0) price = r.price;
+        if (image.isEmpty) image = r.image;
       }
     } catch (_) {}
     if (title.isNotEmpty && price > 0) break;
@@ -188,10 +190,36 @@ String _titleFromPath(Uri uri) {
             ?.group(1);
     price = _num(p);
   }
-  return (title: _clean(title), price: price);
+  if (image.isEmpty) {
+    image = _meta(html, 'og:image:secure_url') ??
+        _meta(html, 'og:image') ??
+        _meta(html, 'twitter:image') ??
+        RegExp(r'''itemprop=["']image["'][^>]*(?:content|src)=["']([^"']+)''', caseSensitive: false)
+            .firstMatch(html)
+            ?.group(1) ??
+        '';
+  }
+  return (title: _clean(title), price: price, image: absoluteImageUrl(image, baseUrl));
 }
 
-({String title, double price})? _findLdProduct(dynamic j) {
+/// Делает ссылку на картинку полной (https://…), пустая строка — если это не картинка-ссылка.
+String absoluteImageUrl(String src, [String base = '']) {
+  var u = src.trim().replaceAll('&amp;', '&');
+  if (u.isEmpty) return '';
+  if (u.startsWith('//')) u = 'https:$u';
+  if (!u.startsWith('http')) {
+    if (base.isEmpty) return '';
+    try {
+      u = Uri.parse(base).resolve(u).toString();
+    } catch (_) {
+      return '';
+    }
+  }
+  if (u.startsWith('http://')) u = 'https://${u.substring(7)}';
+  return u;
+}
+
+({String title, double price, String image})? _findLdProduct(dynamic j) {
   if (j is List) {
     for (final e in j) {
       final r = _findLdProduct(e);
@@ -205,7 +233,15 @@ String _titleFromPath(Uri uri) {
   final isProduct = type == 'Product' || (type is List && type.contains('Product'));
   if (!isProduct) return null;
   final name = '${j['name'] ?? ''}';
-  return (title: name, price: _offerPrice(j['offers']));
+  return (title: name, price: _offerPrice(j['offers']), image: _ldImage(j['image']));
+}
+
+String _ldImage(dynamic v) {
+  if (v == null) return '';
+  if (v is String) return v;
+  if (v is List) return v.isEmpty ? '' : _ldImage(v.first);
+  if (v is Map) return '${v['url'] ?? v['contentUrl'] ?? ''}';
+  return '';
 }
 
 double _offerPrice(dynamic o) {
@@ -245,14 +281,19 @@ double _offerPrice(dynamic o) {
   }
 }
 
-/// Ищет название и цену в JSON-ответе ИИ: {"title":"...","price":123}.
-({String title, double price})? parseAiPriceJson(String text) {
+/// Ищет название, цену и фото в JSON-ответе ИИ: {"title":"...","price":123,"image":"https://..."}.
+({String title, double price, String image})? parseAiPriceJson(String text) {
   final cleaned = text.replaceAll(RegExp(r'```(json)?'), '');
   for (final m in RegExp(r'\{[^{}]*\}').allMatches(cleaned)) {
     try {
       final j = jsonDecode(m.group(0)!) as Map<String, dynamic>;
       if (!j.containsKey('price') && !j.containsKey('title')) continue;
-      return (title: _clean('${j['title'] ?? ''}'), price: _num(j['price']));
+      final img = absoluteImageUrl('${j['image'] ?? ''}');
+      return (
+        title: _clean('${j['title'] ?? ''}'),
+        price: _num(j['price']),
+        image: RegExp(r'^https://[^\s]+$').hasMatch(img) ? img : '',
+      );
     } catch (_) {}
   }
   return null;

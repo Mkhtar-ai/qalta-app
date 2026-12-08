@@ -178,6 +178,7 @@ ${stats.contextForAi()}''';
     if (link == null) throw const BadProductLink();
     var title = '';
     var price = 0.0;
+    var image = '';
     var url = link.url;
     var kaspiId = link.kaspiId;
 
@@ -186,9 +187,10 @@ ${stats.contextForAi()}''';
       if (page != null) {
         url = page.finalUrl;
         if (kaspiId == null && link.isKaspi) kaspiId = parseProductLink(page.finalUrl)?.kaspiId;
-        final r = parseProductHtml(page.body);
+        final r = parseProductHtml(page.body, baseUrl: page.finalUrl);
         title = r.title;
         price = r.price;
+        image = r.image;
       }
       if (kaspiId != null) {
         final body = await httpPostJson(
@@ -214,19 +216,31 @@ ${stats.contextForAi()}''';
         approx = ai.approx;
       }
       if (title.isEmpty) title = ai.title;
+      if (image.isEmpty) image = ai.image;
       error = ai.error;
+    } else if (image.isEmpty && online) {
+      // Цену взяли с сайта, а фото нет — спросим только фото.
+      final r = await _generateWithFallback(
+          'Open this product page from ${link.store}: $url\n'
+          'Find the direct URL of the main product photo (a .jpg/.png/.webp image file on the store CDN). '
+          'Reply ONLY with JSON like {"title":"...","image":"https://..."}.',
+          tools: [Tool.urlContext(), Tool.googleSearch()]);
+      image = parseAiPriceJson(r ?? '')?.image ?? '';
     }
     if (title.isEmpty) title = link.titleHint;
-    return PriceResult(title: title, price: price, store: link.store, url: url, approx: approx, error: error);
+    return PriceResult(
+        title: title, price: price, store: link.store, url: url, image: image, approx: approx, error: error);
   }
 
   /// Несколько попыток по очереди: страница + поиск → только поиск → только страница →
   /// оценка по знаниям модели (помечается как «примерно»). Ошибка одной попытки не ломает остальные.
-  Future<({String title, double price, bool approx, String? error})> _priceFromAi(
+  Future<({String title, double price, String image, bool approx, String? error})> _priceFromAi(
       String url, String store, String hint) async {
     final about = hint.isEmpty ? '' : 'The product is probably: "$hint".\n';
-    const answer = 'Reply ONLY with JSON like {"title":"...","price":123456} (price in KZT, a number). '
-        'If you cannot find the price, reply {"title":"<product name if known>","price":0}.';
+    const answer = 'Reply ONLY with JSON like {"title":"...","price":123456,"image":"https://..."} '
+        '(price in KZT, a number; image = direct URL of the main product photo from the store page or CDN, '
+        'or "" if you do not have a real one — never invent a URL). '
+        'If you cannot find the price, reply {"title":"<product name if known>","price":0,"image":""}.';
     final pagePrompt = 'Open this product page from the online store $store (Kazakhstan): $url\n$about'
         'Find the product name and its CURRENT price in Kazakhstani tenge (KZT). '
         'If the page cannot be opened, search Google for this exact product on $store and use the price shown there. $answer';
@@ -234,12 +248,14 @@ ${stats.contextForAi()}''';
         'Use the price in tenge (KZT) from $store if found, otherwise the typical price in other Kazakhstan stores. $answer';
 
     var name = '';
+    var img = '';
     String? lastError;
-    Future<({String title, double price})?> tryAsk(String prompt, List<Tool>? tools) async {
+    Future<({String title, double price, String image})?> tryAsk(String prompt, List<Tool>? tools) async {
       final r = await _generateWithFallback(prompt, tools: tools, onError: (e) => lastError = e);
       if (r == null) return null;
       final j = parseAiPriceJson(r);
       if (j != null && name.isEmpty && j.title.isNotEmpty) name = j.title;
+      if (j != null && img.isEmpty) img = j.image;
       return j;
     }
 
@@ -250,7 +266,9 @@ ${stats.contextForAi()}''';
     ];
     for (final (prompt, tools) in attempts) {
       final j = await tryAsk(prompt, tools);
-      if (j != null && j.price > 0) return (title: j.title.isEmpty ? name : j.title, price: j.price, approx: false, error: null);
+      if (j != null && j.price > 0) {
+        return (title: j.title.isEmpty ? name : j.title, price: j.price, image: img, approx: false, error: null);
+      }
     }
     // Последний вариант — оценка без интернета, по знаниям модели.
     final h = hint.isNotEmpty ? hint : name;
@@ -259,9 +277,9 @@ ${stats.contextForAi()}''';
           'What is the usual retail price in Kazakhstan, in tenge (KZT), of this product: "$h" (sold on $store, $url)? '
           'Give your best realistic estimate. $answer',
           null);
-      if (j != null && j.price > 0) return (title: name.isEmpty ? h : name, price: j.price, approx: true, error: null);
+      if (j != null && j.price > 0) return (title: name.isEmpty ? h : name, price: j.price, image: img, approx: true, error: null);
     }
-    return (title: name, price: 0.0, approx: false, error: lastError);
+    return (title: name, price: 0.0, image: img, approx: false, error: lastError);
   }
 
   /// Запрос к Gemini с повтором: если модель перегружена или упала,
@@ -318,12 +336,20 @@ class PriceResult {
   final double price;
   final String store;
   final String url;
+  /// Ссылка на фото товара или ''.
+  final String image;
   /// Цена — оценка ИИ, а не с сайта магазина.
   final bool approx;
   /// Текст ошибки ИИ (для диагностики), если цену не нашли.
   final String? error;
   const PriceResult(
-      {required this.title, required this.price, required this.store, required this.url, this.approx = false, this.error});
+      {required this.title,
+      required this.price,
+      required this.store,
+      required this.url,
+      this.image = '',
+      this.approx = false,
+      this.error});
   bool get hasPrice => price > 0;
 }
 

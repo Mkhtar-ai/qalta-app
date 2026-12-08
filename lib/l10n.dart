@@ -144,6 +144,10 @@ const Map<String, Map<String, String>> _s = {
     'ru': 'Ссылка не распознана. Скопируйте её в приложении магазина: «Поделиться» → «Копировать» и вставьте сюда.',
     'en': 'No link found. In the store app tap Share → Copy and paste it here.',
   },
+  'photo': {'kk': 'Сурет', 'ru': 'Фото', 'en': 'Photo'},
+  'photo_pick': {'kk': 'Галереядан', 'ru': 'Из галереи', 'en': 'Gallery'},
+  'photo_camera': {'kk': 'Камера', 'ru': 'Камера', 'en': 'Camera'},
+  'photo_remove': {'kk': 'Өшіру', 'ru': 'Убрать', 'en': 'Remove'},
   'price_approx': {
     'kk': 'Сайттан баға алынбады, ИИ бағалауы',
     'ru': 'С сайта цену получить не удалось, оценка ИИ',

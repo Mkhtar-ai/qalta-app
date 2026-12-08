@@ -69,6 +69,18 @@ void main() {
       expect(r.price, 189990);
     });
 
+    test('image from og:image and JSON-LD', () {
+      expect(
+          parseProductHtml('<meta property="og:image" content="//resources.cdn-kaspi.kz/img/m/p/abc.jpg?format=gallery-medium">')
+              .image,
+          'https://resources.cdn-kaspi.kz/img/m/p/abc.jpg?format=gallery-medium');
+      const ld = '<script type="application/ld+json">{"@type":"Product","name":"X","image":["/i/x.png"],'
+          '"offers":{"price":1000}}</script>';
+      expect(parseProductHtml(ld, baseUrl: 'https://www.technodom.kz/p/x-1').image, 'https://www.technodom.kz/i/x.png');
+      expect(parseAiPriceJson('{"title":"A","price":5,"image":"https://cdn.x/a.jpg"}')!.image, 'https://cdn.x/a.jpg');
+      expect(parseAiPriceJson('{"title":"A","price":5,"image":"not a url"}')!.image, '');
+    });
+
     test('Kaspi offers → lowest price', () {
       final r = parseKaspiOffers('{"offers":[{"merchantName":"A","price":120000},{"merchantName":"B","price":115500}],"total":2}');
       expect(r.price, 115500);

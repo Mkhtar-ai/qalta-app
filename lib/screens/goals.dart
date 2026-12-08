@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -11,6 +15,7 @@ import '../services/categorizer.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/goal_image.dart';
 
 class GoalsScreen extends StatelessWidget {
   const GoalsScreen({super.key});
@@ -99,12 +104,7 @@ class _GoalCardState extends State<_GoalCard> {
       onTap: () => _openEditor(context, g),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(color: context.cs.primary.withValues(alpha: .12), borderRadius: BorderRadius.circular(13)),
-            child: Icon(goalIcons[g.icon] ?? Icons.flag_outlined, color: context.cs.primary),
-          ),
+          GoalImage(image: g.image, icon: g.icon, size: g.image.isEmpty ? 44 : 64),
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -210,6 +210,7 @@ class _GoalEditorState extends State<GoalEditor> {
   late DateTime deadline = widget.goal?.deadline ?? DateTime.now().add(const Duration(days: 90));
   late bool must = widget.goal?.must ?? true;
   late String icon = widget.goal?.icon ?? 'other';
+  late String image = widget.goal?.image ?? '';
   bool finding = false;
   String? info;
   DateTime? priceUpdated;
@@ -244,6 +245,8 @@ class _GoalEditorState extends State<GoalEditor> {
       url.text = r.url; // вместо текста «Поделиться» — чистая ссылка
       if (title.text.trim().isEmpty && r.title.isNotEmpty) title.text = r.title;
       icon = _guessIcon('${title.text} ${r.title}');
+      // Фото с сайта ставим, если своего ещё нет.
+      if (r.image.isNotEmpty && !image.startsWith('data:')) image = r.image;
       if (r.hasPrice) {
         price.text = r.price.round().toString();
         priceUpdated = DateTime.now();
@@ -261,6 +264,43 @@ class _GoalEditorState extends State<GoalEditor> {
       debugPrint('findPrice: $e');
     }
     if (mounted) setState(() => finding = false);
+  }
+
+  Future<void> _pickPhoto(ImageSource src) async {
+    try {
+      final f = await ImagePicker().pickImage(source: src, maxWidth: 700, maxHeight: 700, imageQuality: 75);
+      if (f == null) return;
+      final bytes = await f.readAsBytes();
+      final mime = f.mimeType ?? (f.name.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg');
+      setState(() => image = 'data:$mime;base64,${base64Encode(bytes)}');
+    } catch (e) {
+      debugPrint('pickPhoto: $e');
+    }
+  }
+
+  Widget _photoRow(AppState s) {
+    final t = s.t;
+    return Row(children: [
+      GoalImage(image: image, icon: icon, size: 72),
+      const SizedBox(width: 12),
+      Expanded(
+        child: Wrap(spacing: 6, runSpacing: 4, children: [
+          OutlinedButton.icon(
+            onPressed: () => _pickPhoto(ImageSource.gallery),
+            icon: const Icon(Icons.photo_library_outlined, size: 18),
+            label: Text(t('photo_pick')),
+          ),
+          if (!kIsWeb)
+            OutlinedButton.icon(
+              onPressed: () => _pickPhoto(ImageSource.camera),
+              icon: const Icon(Icons.photo_camera_outlined, size: 18),
+              label: Text(t('photo_camera')),
+            ),
+          if (image.isNotEmpty)
+            TextButton(onPressed: () => setState(() => image = ''), child: Text(t('photo_remove'))),
+        ]),
+      ),
+    ]);
   }
 
   String _short(String e) {
@@ -313,6 +353,9 @@ class _GoalEditorState extends State<GoalEditor> {
               padding: const EdgeInsets.only(top: 8),
               child: Text(info!, style: TextStyle(color: context.q.muted, fontSize: 12.5)),
             ),
+          const SizedBox(height: 14),
+          Label(t('photo')),
+          _photoRow(s),
           const SizedBox(height: 14),
           Label(t('goal_name')),
           TextField(
@@ -378,6 +421,7 @@ class _GoalEditorState extends State<GoalEditor> {
                 must: must,
                 icon: icon,
                 priceUpdated: priceUpdated ?? widget.goal?.priceUpdated,
+                image: image,
               );
               await s.saveGoal(g);
               if (context.mounted) Navigator.pop(context);
