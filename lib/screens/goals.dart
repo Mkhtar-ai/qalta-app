@@ -108,7 +108,7 @@ class _GoalCardState extends State<_GoalCard> {
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(g.title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+              Text(decodeHtmlEntities(g.title), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
               Text(s.lang == 'kk' ? '$dl ${t('until')}' : '${t('until')} $dl', style: TextStyle(color: context.q.muted, fontSize: 12)),
             ]),
           ),
@@ -203,7 +203,7 @@ class GoalEditor extends StatefulWidget {
 }
 
 class _GoalEditorState extends State<GoalEditor> {
-  late final title = TextEditingController(text: widget.goal?.title ?? '');
+  late final title = TextEditingController(text: decodeHtmlEntities(widget.goal?.title ?? ''));
   late final url = TextEditingController(text: widget.goal?.url ?? '');
   late final price = TextEditingController(text: widget.goal == null ? '' : widget.goal!.price.round().toString());
   late final saved = TextEditingController(text: widget.goal == null ? '' : widget.goal!.saved.round().toString());
@@ -321,7 +321,7 @@ class _GoalEditorState extends State<GoalEditor> {
         children: [
           Row(children: [
             Expanded(
-              child: Text(widget.goal == null ? t('new_goal') : widget.goal!.title,
+              child: Text(widget.goal == null ? t('new_goal') : decodeHtmlEntities(widget.goal!.title),
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 20)),
             ),
             if (widget.goal != null)

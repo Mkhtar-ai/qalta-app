@@ -107,6 +107,7 @@ ProductLink? parseProductLink(String input) {
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
   hint = hint.replaceAll(RegExp(r'^[\s:,.\-–—]+|[\s:,.\-–—]+$'), '');
+  hint = cleanProductTitle(hint);
   if (hint.length < 3 || hint.length > 160) hint = _titleFromPath(uri);
 
   return ProductLink(url: clean, host: host, store: store, kaspiId: kaspiId, titleHint: hint);
@@ -204,7 +205,7 @@ String _titleFromPath(Uri uri) {
 
 /// Делает ссылку на картинку полной (https://…), пустая строка — если это не картинка-ссылка.
 String absoluteImageUrl(String src, [String base = '']) {
-  var u = src.trim().replaceAll('&amp;', '&');
+  var u = decodeHtmlEntities(src.trim());
   if (u.isEmpty) return '';
   if (u.startsWith('//')) u = 'https:$u';
   if (!u.startsWith('http')) {
@@ -326,12 +327,126 @@ double _num(dynamic v) {
   return double.tryParse(s) ?? 0;
 }
 
-String _clean(String s) => s
-    .replaceAll('&amp;', '&')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&#39;', "'")
-    .replaceAll('&nbsp;', ' ')
-    .replaceAll(RegExp(r'\s*[|–—-]?\s*купить(\s.*)?$', caseSensitive: false), '')
-    .replaceAll(RegExp(r'\s*[|–—-]\s*(Kaspi|Technodom|Sulpak|Mechta|Wildberries|Ozon)\b.*$', caseSensitive: false), '')
-    .replaceAll(RegExp(r'\s+'), ' ')
-    .trim();
+String _clean(String s) => cleanProductTitle(s);
+
+// ---------------- Очистка названия ----------------
+
+const _namedEntities = <String, String>{
+  'amp': '&', 'quot': '"', 'apos': "'", 'lt': '<', 'gt': '>', 'nbsp': ' ', 'ensp': ' ', 'emsp': ' ',
+  'thinsp': ' ', 'ndash': '–', 'mdash': '—', 'minus': '−', 'laquo': '«', 'raquo': '»', 'lsquo': '‘',
+  'rsquo': '’', 'sbquo': '‚', 'ldquo': '“', 'rdquo': '”', 'bdquo': '„', 'hellip': '…', 'copy': '©',
+  'reg': '®', 'trade': '™', 'times': '×', 'deg': '°', 'plusmn': '±', 'middot': '·', 'bull': '•',
+  'shy': '', 'zwj': '', 'zwnj': '', 'lrm': '', 'rlm': '', 'frac12': '½', 'euro': '€', 'pound': '£',
+  'yen': '¥', 'cent': '¢', 'sect': '§', 'para': '¶', 'micro': 'µ', 'prime': '′', 'Prime': '″',
+};
+
+final _entityRe = RegExp(r'&(#[xX][0-9a-fA-F]{1,6}|#\d{1,7}|[a-zA-Z][a-zA-Z0-9]{1,8});?');
+
+/// «&#x41A;&#x443;&#x43F;&#x438;&#x442;&#x44C;» → «Купить». Понимает &#x..; (hex), &#..; (десятичные)
+/// и именованные (&amp; &laquo; &ndash; …), в том числе дважды закодированные («&amp;#x41A;»).
+String decodeHtmlEntities(String s) {
+  if (!s.contains('&')) return s;
+  for (var pass = 0; pass < 3 && s.contains('&'); pass++) {
+    final before = s;
+    s = s.replaceAllMapped(_entityRe, (m) {
+      final e = m.group(1)!;
+      if (e.startsWith('#')) {
+        final hex = e.length > 1 && (e[1] == 'x' || e[1] == 'X');
+        final code = int.tryParse(hex ? e.substring(2) : e.substring(1), radix: hex ? 16 : 10);
+        if (code == null || code <= 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) return m.group(0)!;
+        return String.fromCharCode(code);
+      }
+      final named = _namedEntities[e] ?? _namedEntities[e.toLowerCase()];
+      return named ?? m.group(0)!;
+    });
+    if (s == before) break;
+  }
+  return s;
+}
+
+/// Слова магазинов и рекламы — если кусок заголовка состоит из них, это не название товара.
+final _boilerSegment = RegExp(
+    r'(магазин|маркетплейс|marketplace|online store|интернет|kaspi|technodom|sulpak|mechta|alser|wildberries|'
+    r'ozon|amazon|halyk|forte|evrika|shop\.kz|flip\.kz|marwin|lamoda|aliexpress|официальн|доставк|отзыв|'
+    r'характеристик|цен[аы]|рассрочк|кредит|скидк|акци|каталог|\.kz\b|\.ru\b|\.com\b|сатып|дүкен)',
+    caseSensitive: false);
+
+/// Сразу после названия товара магазины пишут «купить», «цена», «отзывы»… — отрезаем от этого места.
+final _boilerTail = RegExp(
+    r'[\s,]+(?:купить|покупайте|заказать|сатып\s+ал\S*|buy|по\s+(?:низкой\s+|выгодной\s+|лучшей\s+)?цен\S*|'
+    r'цена|цены|стоимость|отзывы|характеристики|в\s+интернет[\s-]магазине|в\s+магазине|'
+    r'интернет[\s-]магазин|с\s+доставкой|в\s+рассрочку|в\s+кредит|на\s+(?:kaspi|ozon|wildberries|'
+    r'technodom|sulpak|mechta|alser|halyk|forte|amazon)\S*|бағасы|арзан)(?=[\s,.:;!|–—-]|$)[\s\S]*$',
+    caseSensitive: false);
+
+/// «… в Алматы», «… в Алматы, Астане», «… в городе Шымкент», «… в Казахстане».
+final _cityTail = RegExp(
+    r'\s+(?:в|во)\s+(?:г\.\s*|городе\s+)?(?:алматы|астан[аеуы]|нур-султан[ае]?|шымкент[ае]?|караганд[аеуы]|'
+    r'актобе|тараз[ае]?|павлодар[ае]?|усть-каменогорск[ае]?|семе[йе]|атырау|костана[йе]|кызылорд[аеуы]|уральск[ае]?|'
+    r'петропавловск[ае]?|актау|темиртау|туркестан[ае]?|кокшетау|талдыкорган[ае]?|экибастуз[ае]?|рудном|жезказган[ае]?|'
+    r'казахстан[ае]?|рк|россии|москв[аеу]|санкт-петербург[ае]?|минск[ае]?|ташкент[ае]?|бишкек[ае]?)'
+    r'(?:\s*(?:,|и)\s*[а-яё-]+)*\s*$',
+    caseSensitive: false);
+
+/// Приводит заголовок страницы магазина к названию товара:
+/// «Купить Шлепанцы adidas синий в Алматы – Магазин на Kaspi.kz» → «Шлепанцы adidas синий».
+/// Работает и для названий из JSON-LD, ответа Kaspi, ИИ и текста «Поделиться».
+String cleanProductTitle(String raw) {
+  var s = decodeHtmlEntities(raw)
+      .replaceAll(RegExp(r'<[^>]*>'), ' ')
+      .replaceAll(RegExp(r'[\s\u00a0\u200b]+'), ' ')
+      .trim();
+  if (s.isEmpty) return '';
+  final decoded = s;
+
+  // Amazon: «Amazon.com: Apple AirPods Pro 2 : Electronics»
+  final amazon = RegExp(r'^amazon\.[a-z.]+\s*:\s*(.+?)(?:\s+:\s+[^:]{2,40})?$', caseSensitive: false).firstMatch(s);
+  if (amazon != null) s = amazon.group(1)!;
+
+  // Делим по разделителям « | », « – », « — », « - », «::» и берём первый кусок, который не про магазин.
+  final parts = s.split(RegExp(r'\s+[|–—]\s*|\s*[|–—]\s+|\s\|\s?|\s+-\s+|\s*::\s*'))
+      .map((p) => p.trim())
+      .where((p) => p.isNotEmpty)
+      .toList();
+  String pick = parts.isEmpty ? s : parts.first;
+  for (final p in parts) {
+    final t = _stripBoiler(p);
+    if (t.length >= 2 && !_isBoilerOnly(p, t)) {
+      pick = p;
+      break;
+    }
+  }
+  var out = _stripBoiler(pick);
+
+  if (out.length < 2) {
+    // Ничего толкового не осталось — отдаём хотя бы раскодированный текст без «Купить».
+    out = decoded.replaceFirst(RegExp(r'^(?:купить|сатып\s+алу|buy)\s+', caseSensitive: false), '').trim();
+  }
+  if (out.isNotEmpty) out = out[0].toUpperCase() + out.substring(1);
+  return out;
+}
+
+bool _isBoilerOnly(String part, String stripped) {
+  // «Магазин на Kaspi.kz», «Интернет-магазин Sulpak», «Kaspi.kz» — кусок про магазин.
+  if (!_boilerSegment.hasMatch(part)) return false;
+  final words = stripped.split(' ').where((w) => w.isNotEmpty).toList();
+  final shopWords = words.where((w) => _boilerSegment.hasMatch(w) || RegExp(r'^(на|в|и|от|с|the|of|official)$', caseSensitive: false).hasMatch(w));
+  return shopWords.length == words.length || stripped.length < 3;
+}
+
+String _stripBoiler(String s) {
+  var t = s.trim();
+  for (var i = 0; i < 3; i++) {
+    final before = t;
+    t = t
+        .replaceFirst(RegExp(r'^(?:купить|покупайте|заказать|сатып\s+алу|buy|цена\s+на|отзывы\s+о)\s+', caseSensitive: false), '')
+        .replaceFirst(_boilerTail, '')
+        .replaceFirst(_cityTail, '')
+        .replaceFirst(RegExp(r'\s*\((?:арт\.?\s*)?\d{4,}\)\s*$'), '') // Ozon: «… (123456789)»
+        .replaceFirst(RegExp(r'\s*(?:арт(?:икул)?\.?|код\s+товара|sku)\s*:?\s*\d{4,}\s*$', caseSensitive: false), '')
+        .replaceFirst(RegExp(r'^[\s:,.;!|–—-]+|[\s:,.;!|–—-]+$'), '')
+        .trim();
+    if (t == before) break;
+  }
+  return t;
+}
